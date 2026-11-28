@@ -381,6 +381,11 @@ if st.session_state.page=='input':
         tasks=s.data.fixed_tasks if fixed else s.data.deadline_tasks
         with st.expander(tr(f'{title} · {len(tasks)} việc'),expanded=True,key=f'table_card_{fixed}'):
             if st.button(tr('+ Thêm bằng form'),key=f'add_{fixed}',type='primary'):st.session_state.edit_request=(fixed,None)
+            if fixed:
+                from schedule_input.ui.hcmus_import import render_hcmus_import
+
+                if render_hcmus_import(s, language()):
+                    refresh()
             event=render_table(tasks,fixed,report,mode,st.session_state.rev,language())
             if event and event.get('nonce')!=st.session_state.get(f'table_event_{fixed}'):
                 st.session_state[f'table_event_{fixed}']=event['nonce']
