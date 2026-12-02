@@ -108,3 +108,5 @@ npm --prefix apps/web run typecheck
 React và Vite cung cấp giao diện. FastAPI, bộ kiểm tra nhập liệu và OR-Tools chạy bằng Python. Nhánh gốc `test_connect_conclusion` lưu phiên bản giao diện cũ.
 
 Chi tiết về [API React](docs/api-v1.md), [nhập liệu](docs/input.md), [bộ xếp lịch](docs/solver.md) và [hợp đồng xử lý xung đột](docs/conflict-contract.md).
+
+Xem [benchmark CP-SAT và MILP](benchmarks/README.md) để đo thời gian và chất lượng lịch trên cùng bộ đầu vào.

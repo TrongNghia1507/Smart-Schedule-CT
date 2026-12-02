@@ -358,6 +358,58 @@ class CoreScheduler:
             if task.remaining_min + task.buffer_min
             > free_in(max(now, task.earliest_start), task.deadline)
         }
+    @staticmethod
+    def _core_free_slots(context):
+        # free_slots đã trừ fixed task và thời gian đã qua.
+        # Gộp khoảng liền nhau để không tạo ranh giới giả.
+        slots = []
+
+        for start, end in free_slots(context):
+            if slots and slots[-1][1] == start:
+                slots[-1] = (slots[-1][0], end)
+            else:
+                slots.append((start, end))
+
+        return slots
+
+    @staticmethod
+    def _core_fixed(context):
+        from scheduling_algorithm.core_algorithm.models import FixedTask
+
+        # Phần bù của khoảng trống: giờ ngủ, fixed task, thời gian đã qua.
+        blocked = []
+        cursor = 0
+
+        for start, end in CoreScheduler._core_free_slots(context):
+            if cursor < start:
+                blocked.append((cursor, start))
+
+            cursor = end
+
+        if cursor < 10080:
+            blocked.append((cursor, 10080))
+
+        # Core dùng fixed theo từng ngày.
+        fixed = []
+
+        for start, end in blocked:
+            while start < end:
+                day = start // 1440
+                stop = min(end, (day + 1) * 1440)
+
+                fixed.append(
+                    FixedTask(
+                        "blocked",
+                        day,
+                        start % 1440,
+                        stop - day * 1440,
+                    )
+                )
+
+                start = stop
+
+        return fixed
+
     def plan(
         self,
         context,
@@ -368,7 +420,6 @@ class CoreScheduler:
         required_ids=(),
         hint=(),
     ):
-        from scheduling_algorithm.core_algorithm.models import FixedTask
         from scheduling_algorithm.core_algorithm.solve import solve
 
         # Vô nghiệm hiển nhiên: trả lời ngay thay vì chờ CP-SAT chứng minh.
@@ -435,47 +486,7 @@ class CoreScheduler:
                         },
                     }
                 )
-        # free_slots đã trừ fixed task và thời gian đã qua.
-        # Gộp khoảng liền nhau để không tạo ranh giới giả.
-        slots = []
-
-        for start, end in free_slots(context):
-            if slots and slots[-1][1] == start:
-                slots[-1] = (slots[-1][0], end)
-            else:
-                slots.append((start, end))
-
-        # Phần bù của khoảng trống: giờ ngủ, fixed task, thời gian đã qua.
-        blocked = []
-        cursor = 0
-
-        for start, end in slots:
-            if cursor < start:
-                blocked.append((cursor, start))
-
-            cursor = end
-
-        if cursor < 10080:
-            blocked.append((cursor, 10080))
-
-        # Core dùng fixed theo từng ngày.
-        fixed = []
-
-        for start, end in blocked:
-            while start < end:
-                day = start // 1440
-                stop = min(end, (day + 1) * 1440)
-
-                fixed.append(
-                    FixedTask(
-                        "blocked",
-                        day,
-                        start % 1440,
-                        stop - day * 1440,
-                    )
-                )
-
-                start = stop
+        fixed = self._core_fixed(context)
 
         compressed_index = next(
             (
