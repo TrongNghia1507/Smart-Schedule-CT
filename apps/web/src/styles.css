@@ -247,6 +247,12 @@ dialog .task-editor { background: transparent; padding: 0; }
 .issues .warning { color: var(--warning); }
 .issues .info { color: var(--muted); }
 .table-wrap { max-width: 100%; overflow-x: auto; }
+.image-import { margin-block: 0 1rem; }
+.image-import-source { display: block; max-width: 100%; max-height: 26rem; object-fit: contain; }
+.image-import-table input:not([type='checkbox']) { min-width: 6rem; }
+.image-import-table input[type='number'] { min-width: 4rem; width: 5rem; }
+.image-import-table td:nth-child(2) input { min-width: 13rem; }
+.image-import-table td:nth-child(10) { min-width: 11rem; white-space: normal; }
 .editable-table th, .editable-table td { padding: .45rem .55rem; }
 .editable-table th[scope="row"] { min-width: 11.5rem; }
 .cell-button { text-align: start; font-weight: inherit; color: inherit; min-width: 2rem; }

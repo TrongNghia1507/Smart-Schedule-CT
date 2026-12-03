@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from io import BytesIO
 from threading import Barrier
 from uuid import uuid4
 
@@ -38,6 +39,69 @@ def register(client, username):
 
 def change(client, headers, revision, **command):
     return client.post(API + "/draft/changes", json={"expected_revision": revision, **command}, headers=headers)
+
+
+def test_hcmus_image_preview_and_selected_import(monkeypatch):
+    image_module = pytest.importorskip("PIL.Image")
+    draw_module = pytest.importorskip("PIL.ImageDraw")
+    from schedule_input.application import hcmus_ocr
+
+    image = image_module.new("RGB", (450, 175), "white")
+    draw = draw_module.Draw(image)
+    left, right = 20, 430
+    top, bottom = 18, 154
+    for x in (left, 170, 300, right):
+        draw.line((x, top, x, bottom), fill="#b5b5b5")
+    for y in (top, 56, 105, bottom):
+        draw.line((left, y, right, y), fill="#b5b5b5")
+    content = BytesIO()
+    image.save(content, format="PNG")
+    block = hcmus_ocr.TextBlock
+    monkeypatch.setattr(hcmus_ocr, "recognize_blocks", lambda _: [
+        block("Tên MH", (30, 23, 100, 44)),
+        block("Lịch LT", (180, 23, 250, 44)),
+        block("Lịch TH", (310, 23, 380, 44)),
+        block("Mạng máy tính", (30, 66, 150, 82)),
+        block("T2 08:00-10:00 (E.123)", (175, 66, 291, 82)),
+        block("T4 14:00-15:00", (310, 66, 415, 82)),
+        block("Ngoại khóa", (30, 115, 140, 131)),
+    ])
+    monkeypatch.setattr(hcmus_ocr, "_recognize_vietnamese_names", lambda *_: ["", ""])
+
+    path = API + "/draft/image-imports"
+    with TestClient(app) as client:
+        headers = register(client, "hcmus_image_import")
+        assert client.post(path + "/preview", content=content.getvalue()).status_code == 403
+        bad_image = client.post(path + "/preview", headers=headers, content=b"invalid")
+        assert (bad_image.status_code, bad_image.json()["code"]) == (422, "IMAGE_IMPORT_INVALID")
+
+        response = client.post(path + "/preview", headers=headers, content=content.getvalue())
+        assert response.status_code == 200, response.text
+        preview = response.json()
+        assert [(row["name"], row["repeat"], row["start"], row["end"], row["include"])
+                for row in preview["rows"]] == [
+            ("Mạng máy tính (LT)", "mon", "08:00", "10:00", True),
+            ("Mạng máy tính (TH)", "wed", "14:00", "15:00", True),
+            ("Ngoại khóa", "", "", "", False),
+        ]
+        assert preview["warnings"]
+        assert client.get(API + "/draft").json()["fixed_tasks"] == []
+
+        selected = {k: v for k, v in preview["rows"][1].items() if k not in ("row", "source", "include")}
+        selected.update(name="Mạng máy tính thực hành", prep_min=15, removable_when_busy=True)
+        invalid = {**selected, "name": "Giờ sai", "end": "19:99"}
+        command = {"expected_revision": preview["revision"], "rows": [selected]}
+        assert client.post(path, headers=headers, json={**command, "rows": [selected, invalid]}).status_code == 422
+        assert client.get(API + "/draft").json()["fixed_tasks"] == []
+        saved = client.post(path, headers=headers, json=command)
+        assert saved.status_code == 200, saved.text
+        tasks = saved.json()["fixed_tasks"]
+        assert len(tasks) == 1
+        assert tasks[0]["name"] == "Mạng máy tính thực hành"
+        assert int(tasks[0]["prep_min"]) == 15
+        assert tasks[0]["removable_when_busy"] == "Có"
+        assert client.post(path, headers=headers, json=command).status_code == 409
+        assert change(client, headers, saved.json()["revision"], action="undo").json()["fixed_tasks"] == []
 
 
 def test_draft_revision_csv_undo_and_auth():
