@@ -1,7 +1,9 @@
 import csv,io,json
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from datetime import datetime,date
 from ..application.mapper import TaskFactory
+from ..application.parsers import DateTimeParser
 from ..domain.models import *
 
 FIELDS={True:['name','repeat','start','end','one_off_date','prep_min','after_min','removable_when_busy'],False:['name','mandatory','importance','deadline','remaining_min','focus','buffer_min','earliest_start','chunk_min','chunk_max']}
@@ -81,19 +83,20 @@ class CsvXlsxGateway:
         return stream.getvalue().encode('utf-8-sig')
 class SampleDataProvider:
     def load(self):
-        payload=json.loads(Path(__file__).with_name('sample.json').read_text(encoding='utf-8'))
-        data=ScheduleInput(PlanningWindow(date(2026,10,19),datetime(2026,10,19,8)))
-        for fixed,key in ((True,'fixed_tasks'),(False,'deadline_tasks')):
+        payload = json.loads(Path(__file__).with_name('sample.json').read_text(encoding='utf-8'))
+        settings = payload['settings']
+        week = date.fromisoformat(settings['week_start'])
+        sleep = TimeRange(DateTimeParser.time(settings['sleep']['start']), DateTimeParser.time(settings['sleep']['end'], True))
+        data = ScheduleInput(PlanningWindow(week, datetime.combine(week, time(8)), SleepWindow(sleep.start, sleep.end)))
+        for fixed, key in ((True, 'fixed_tasks'), (False, 'deadline_tasks')):
             for row in payload[key]:
-                if not fixed:row["importance"]=1 if row["importance"]<=3 else 2 if row["importance"]<=7 else 3
-                t,r=TaskFactory.from_dict(row,fixed)
-                if r.has_errors():raise ValueError(r)
-                data.add(t)
+                task, report = TaskFactory.from_dict(row, fixed)
+                if report.has_errors():
+                    raise ValueError(report)
+                data.add(task)
         return data
 
     def demo(self, now=None):
-        from dataclasses import replace
-        from datetime import timedelta
         data=self.load();now=now or datetime.now()
         week=now.date()-timedelta(days=now.weekday())+timedelta(days=7)
         shift=week-data.window.week_start

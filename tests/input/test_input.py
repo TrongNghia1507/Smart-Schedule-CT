@@ -1,5 +1,5 @@
 import json
-from datetime import datetime,date
+from datetime import datetime,date,timedelta
 from dataclasses import replace,FrozenInstanceError
 import pytest
 from schedule_input.infrastructure.io import SampleDataProvider,CsvXlsxGateway
@@ -19,11 +19,10 @@ def fixed(**kw):
     t,r=TaskFactory.from_raw(row,True);assert not r.has_errors();return t
 def test_golden(data):
     report=ValidationService().validate_all(data)
-    assert not report.has_errors()
-    assert sorted(i.code for i in report.issues)==['V06','V13','V13','V14','V14']
+    assert not report.issues
     preview=PreviewService().build(data)
-    assert len(data.fixed_tasks)==3 and len(data.deadline_tasks)==6
-    assert len(preview.events)==16 and len(preview.bands)==14
+    assert len(data.fixed_tasks)==15 and len(data.deadline_tasks)==8
+    assert len(preview.events)==30 and len(preview.bands)==14
 @pytest.mark.parametrize('value,result',[('60p',60),('1h30',90),(' 60 ',60),('210p (Cứng 100%)',210)])
 def test_duration(value,result):assert DurationParser.parse(value)==result
 def test_repeat():
@@ -39,14 +38,17 @@ def test_midnight_boundary(data):
     assert len(occurrences)==2
     events=[e for e in PreviewService().build(data).events if e.task_id==t.id]
     assert len(events)==2
-    assert events[0].start==datetime(2026,10,19) and events[0].end.hour==5
-    assert events[-1].end==datetime(2026,10,26)
+    monday=datetime.combine(data.window.week_start,datetime.min.time())
+    assert events[0].start==monday and events[0].end.hour==5
+    assert events[-1].end==monday+timedelta(days=7)
 def test_sleep_per_day(data):
-    data.add(fixed(repeat='',one_off_date='21/10/2026',start='23:00',end='05:00',is_sleep='Có'))
+    day=data.window.week_start+timedelta(days=2)
+    data.add(fixed(repeat='',one_off_date=day.isoformat(),start='23:00',end='05:00',is_sleep='Có'))
     assert len(sleep_bands(data))==14
     assert all(not task.is_sleep for task in data.fixed_tasks)
 def test_sleep_outside_week(data):
-    data.add(fixed(repeat='',one_off_date='30/10/2026',is_sleep='Có'))
+    day=data.window.week_end()+timedelta(days=1)
+    data.add(fixed(repeat='',one_off_date=day.isoformat(),is_sleep='Có'))
     assert len(sleep_bands(data))==14
 def test_overlap_rejects_legacy_flexible_task(data):
     task=fixed(start='07:30',end='08:00',is_flexible='Có',min_duration_min=15)
@@ -59,7 +61,7 @@ def test_sleep_double_warning_and_error(data):
     assert any(i.code=='F04' and i.severity==Severity.ERROR for i in issues)
     assert not any(i.code=='F08' for i in issues)
 def test_adjacent_not_overlap(data):
-    data.add(fixed(start='11:00',end='11:30'))
+    data.add(fixed(start='11:10',end='11:30'))
     assert not ValidationService().validate_all(data).has_errors()
 def test_atomic_reject(data):
     service=TaskInputService(data,InMemoryRepository(),data.window.now)
@@ -74,7 +76,7 @@ def test_buffer_step():
 def test_snapshot(data):
     snap=SnapshotBuilder().build(data)
     result=snap.to_dict();result['fixed_tasks'].clear()
-    assert len(snap.to_dict()['fixed_tasks'])==3
+    assert len(snap.to_dict()['fixed_tasks'])==len(data.fixed_tasks)
     with pytest.raises(FrozenInstanceError):snap.payload='bad'
     assert 'default_bands' in snap.to_dict()['window']['sleep']
 def test_round_trip(data,tmp_path):
@@ -85,8 +87,8 @@ def test_round_trip(data,tmp_path):
 def test_old_deadline_retained(data,tmp_path):
     repo=JsonFileRepository(tmp_path/'draft.json');repo.save(data,None)
     restored,_,_=repo.load(ScheduleInput(data.window))
-    restored.window=replace(restored.window,now=datetime(2026,11,6))
-    assert len(restored.deadline_tasks)==6
+    restored.window=replace(restored.window,now=data.window.now+timedelta(days=7))
+    assert len(restored.deadline_tasks)==len(data.deadline_tasks)
     assert any(i.code=='V05' for i in ValidationService().validate_all(restored).issues)
 def test_corrupt_and_future(data,tmp_path):
     path=tmp_path/'draft.json';repo=JsonFileRepository(path);path.write_text('{bad')
@@ -103,8 +105,8 @@ def test_csv_roundtrip(data,fixed):
         t,r=TaskFactory.from_raw(row,fixed);assert t and not r.has_errors()
 def test_partial_import(data):
     service=TaskInputService(data,InMemoryRepository(),data.window.now)
-    candidate,results,_=ImportExportService().preview(service,'name,repeat,start,end\nHợp lệ,T2,14:00,15:00\nSai,T2,08:00,09:00'.encode(),True)
-    assert len(candidate.fixed_tasks)==4
+    candidate,results,_=ImportExportService().preview(service,'name,repeat,start,end\nHợp lệ,T2,06:00,07:00\nSai,T2,08:00,09:00'.encode(),True)
+    assert len(candidate.fixed_tasks)==len(data.fixed_tasks)+1
     assert not results[0][1].has_errors() and results[1][1].has_errors()
 def test_union_free_time(data):
     empty=ScheduleInput(data.window)
@@ -113,7 +115,7 @@ def test_union_free_time(data):
     assert before-free_minutes(empty)==90
 
 def test_removable_when_busy_roundtrip(data):
-    t=fixed(name='Cafe',removable_when_busy='Có')
+    t=fixed(name='Cafe',start='06:00',end='07:00',removable_when_busy='Có')
     assert t.removable is True
     assert fixed(name='Gym').removable is False
     row=TaskFactory.to_dict(t)
@@ -132,7 +134,7 @@ def test_removable_when_busy_rejects_bad_value():
     assert task is None and any(i.code=='F11' for i in report.issues)
 
 def test_removable_when_busy_csv_and_update(data):
-    content='task_type,name,repeat,start,end,removable_when_busy\nfixed,Cafe,T2,13:00,14:00,Có\n'.encode()
+    content='task_type,name,repeat,start,end,removable_when_busy\nfixed,Cafe,T2,06:00,07:00,Có\n'.encode()
     result,reports,_=ImportExportService().preview_mixed(TaskInputService(data,InMemoryRepository()),content)
     assert all(not r.has_errors() for _,r in reports)
     cafe=[t for t in result.fixed_tasks if t.name=='Cafe'][0]

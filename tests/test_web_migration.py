@@ -1,6 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from threading import Barrier
 from uuid import uuid4
 
@@ -78,6 +78,29 @@ def test_draft_revision_csv_undo_and_auth():
         assert client.post(API + "/auth/logout", headers=headers).status_code == 204
         with TestClient(app, cookies=cookie) as stale:
             assert stale.get(API + "/auth/me").status_code == 401
+
+
+def test_load_sample_uses_conflict_tasks_for_next_week(monkeypatch):
+    monkeypatch.setattr("backend.web.draft.now_vn_naive", lambda: datetime(2026, 12, 3, 20))
+    with TestClient(app) as client:
+        headers = register(client, "sample_tasks")
+        loaded = change(client, headers, 0, action="sample")
+        assert loaded.status_code == 200, loaded.text
+        draft = loaded.json()
+        assert draft["settings"]["week_start"] == "2026-12-07"
+        assert len(draft["fixed_tasks"]) == 15
+        assert len(draft["deadline_tasks"]) == 8
+        running = next(task for task in draft["fixed_tasks"] if task["name"] == "Chạy bộ")
+        assert running["repeat"] == "wed,thu,fri,sat"
+        assert running["removable_when_busy"] == "Có"
+        lab = next(task for task in draft["fixed_tasks"] if task["name"] == "LAB CT")
+        assert lab["after_min"] == "30"
+        study = next(task for task in draft["deadline_tasks"] if task["name"] == "Tự học THI VTP2")
+        assert (study["earliest_start"], study["deadline"]) == ("2026-12-09T05:00", "2026-12-09T23:00")
+        assert (study["importance"], study["remaining_min"], study["chunk_max"]) == ("2", "660", "240")
+        assert not any(issue["severity"] == "Error" for issue in draft["issues"])
+        assert client.get(API + "/draft").json()["deadline_tasks"] == draft["deadline_tasks"]
+        assert change(client, headers, draft["revision"], action="undo").json()["fixed_tasks"] == []
 
 
 def test_conflict_and_rating_survive_restart():
