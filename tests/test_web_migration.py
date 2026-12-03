@@ -144,14 +144,18 @@ def test_draft_revision_csv_undo_and_auth():
             assert stale.get(API + "/auth/me").status_code == 401
 
 
-def test_load_sample_uses_conflict_tasks_for_next_week(monkeypatch):
-    monkeypatch.setattr("backend.web.draft.now_vn_naive", lambda: datetime(2026, 12, 3, 20))
+@pytest.mark.parametrize(("today", "monday"), [
+    (datetime(2026, 12, 4, 12), date(2026, 12, 7)),
+    (datetime(2027, 1, 17, 12), date(2027, 1, 18)),
+])
+def test_load_sample_uses_updated_tasks_for_next_week(monkeypatch, today, monday):
+    monkeypatch.setattr("backend.web.draft.now_vn_naive", lambda: today)
     with TestClient(app) as client:
         headers = register(client, "sample_tasks")
         loaded = change(client, headers, 0, action="sample")
         assert loaded.status_code == 200, loaded.text
         draft = loaded.json()
-        assert draft["settings"]["week_start"] == "2026-12-07"
+        assert draft["settings"]["week_start"] == monday.isoformat()
         assert len(draft["fixed_tasks"]) == 15
         assert len(draft["deadline_tasks"]) == 8
         running = next(task for task in draft["fixed_tasks"] if task["name"] == "Chạy bộ")
@@ -160,9 +164,12 @@ def test_load_sample_uses_conflict_tasks_for_next_week(monkeypatch):
         lab = next(task for task in draft["fixed_tasks"] if task["name"] == "LAB CT")
         assert lab["after_min"] == "30"
         study = next(task for task in draft["deadline_tasks"] if task["name"] == "Tự học THI VTP2")
-        assert (study["earliest_start"], study["deadline"]) == ("2026-12-09T05:00", "2026-12-09T23:00")
-        assert (study["importance"], study["remaining_min"], study["chunk_max"]) == ("2", "660", "240")
-        assert not any(issue["severity"] == "Error" for issue in draft["issues"])
+        assert study["earliest_start"] == ""
+        assert study["deadline"] == f"{monday + timedelta(days=2)}T23:00"
+        assert (study["importance"], study["remaining_min"], study["chunk_max"]) == ("2", "420", "240")
+        system = next(task for task in draft["deadline_tasks"] if task["name"] == "SP Hệ thống dd")
+        assert (system["remaining_min"], system["deadline"]) == ("240", f"{monday + timedelta(days=6)}T23:59")
+        assert not any(issue["severity"] == "error" for issue in draft["issues"])
         assert client.get(API + "/draft").json()["deadline_tasks"] == draft["deadline_tasks"]
         assert change(client, headers, draft["revision"], action="undo").json()["fixed_tasks"] == []
 
