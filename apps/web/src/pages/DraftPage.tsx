@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ErrorBox, Icon, Issues, Modal, type T } from '../components/ui'
 import { API, type Client, type Draft, type Issue, type Lang, type Task } from '../lib/api'
 import { dateInWeek } from '../lib/dates'
+import { ImageImport } from './ImageImport'
 
 export type Edit = { fixed: boolean; task?: Task; inline?: boolean; field?: string }
 type ImportPreview = { revision: number; valid: number; unknown: string[]; rows: { line: number; issues: Issue[] }[] }
@@ -234,9 +235,9 @@ function CellEditor({ column, row, fixed, change, close, reload, t }: {
   </form>
 }
 
-function TaskTable({ fixed, draft, edit, setEdit, change, reload, lang, t, remove, busy }: {
+function TaskTable({ fixed, draft, edit, setEdit, change, reload, lang, t, remove, busy, children }: {
   fixed: boolean; draft: Draft; edit: Edit | null; setEdit: (edit: Edit | null) => void; change: ChangeDraft
-  reload: () => void; lang: Lang; t: T; remove: (id: string) => void; busy: boolean
+  reload: () => void; lang: Lang; t: T; remove: (id: string) => void; busy: boolean; children?: ReactNode
 }) {
   const rows = fixed ? draft.fixed_tasks : draft.deadline_tasks
   const localDays = t('T2,T3,T4,T5,T6,T7,CN', 'Mon,Tue,Wed,Thu,Fri,Sat,Sun').split(',')
@@ -285,6 +286,7 @@ function TaskTable({ fixed, draft, edit, setEdit, change, reload, lang, t, remov
       </div>
       <button onClick={() => setEdit({ fixed })} disabled={busy || Boolean(edit)}><Icon name="plus" />{t('Thêm việc', 'Add task')}</button>
     </div>
+    {children}
     {rows.length ? <><p className="muted">{t('Chọn một ô để sửa. Nhấn Enter hoặc rời ô để lưu, Escape để hủy.',
       'Select a cell to edit. Press Enter or leave the cell to save, or Escape to cancel.')}</p>
     <div className="table-wrap editable-table" tabIndex={0} role="region" aria-label={fixed ? t('Bảng việc cố định', 'Fixed task table') : t('Bảng việc có hạn chót', 'Deadline task table')}><table>
@@ -479,7 +481,10 @@ export function DraftPage({ draft, client, change, adopt, reload, advance, lang,
     </section>
     {([true, false] as const).map(fixed => <TaskTable key={String(fixed)} fixed={fixed} draft={draft} edit={edit}
       setEdit={setEdit} change={change} reload={reload} lang={lang} t={t} busy={draftBusy}
-      remove={task_id => setConfirm({ action: 'delete', task_id })} />)}
+      remove={task_id => setConfirm({ action: 'delete', task_id })}>
+      {fixed && <ImageImport client={client} revision={draft.revision} disabled={draftBusy || Boolean(edit)}
+        adopt={adopt} reload={reload} t={t} />}
+    </TaskTable>)}
     <section className="panel">
       <div className="section-head">
         <div className="panel-heading"><span className="panel-icon lavender"><Icon name="files" /></span><h2>CSV</h2></div>

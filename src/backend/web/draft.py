@@ -7,7 +7,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from backend.clock import now_vn_naive
 from conflict_resolver.calendar_view import contrasting_text
@@ -329,6 +330,79 @@ def import_csv(expected_revision: int = Query(ge=0), content: bytes = Depends(re
         draft.service.data = candidate
         save_draft(conn, current.user.id, draft, previous)
     mysql_sync.sync_draft(current.user.id, draft.service.data, draft.colors)    
+    return describe(draft)
+
+
+class ImageFixedTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=100)
+    repeat: str = Field(default="", max_length=50)
+    one_off_date: str = Field(default="", max_length=10)
+    start: str = Field(max_length=10)
+    end: str = Field(max_length=10)
+    prep_min: int = Field(default=0, ge=0, le=90)
+    after_min: int = Field(default=0, ge=0, le=60)
+    removable_when_busy: bool = False
+
+
+MAX_IMAGE_IMPORT_ROWS = 300
+
+
+class ImageImport(ChangeBase):
+    rows: list[ImageFixedTask] = Field(min_length=1, max_length=MAX_IMAGE_IMPORT_ROWS)
+
+
+def preview_hcmus_timetable(content: bytes):
+    from schedule_input.application.hcmus_ocr import (
+        extract_hcmus_drafts, load_timetable_image, recognize_blocks,
+    )
+
+    image = load_timetable_image(content)
+    return extract_hcmus_drafts(image, recognize_blocks(image))
+
+
+@router.post("/image-imports/preview")
+async def preview_image_import(request: Request, current: Session = Depends(planner)):
+    try:
+        from schedule_input.application.hcmus_ocr import MAX_UPLOAD_BYTES, HcmusOcrError
+    except ImportError as exc:
+        raise WebError(503, "OCR_UNAVAILABLE", 'Cần cài thư viện OCR bằng pip install -e ".[ocr]".') from exc
+
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_UPLOAD_BYTES:
+            raise WebError(413, "IMAGE_TOO_LARGE", "Ảnh tối đa 8 MB.")
+        content.extend(chunk)
+    with database() as conn:
+        revision = load_draft(conn, current.user.id).revision
+    try:
+        drafts, warnings = await run_in_threadpool(preview_hcmus_timetable, bytes(content))
+    except HcmusOcrError as exc:
+        raise WebError(422, "IMAGE_IMPORT_INVALID", str(exc)) from exc
+    if len(drafts) > MAX_IMAGE_IMPORT_ROWS:
+        raise WebError(422, "IMAGE_IMPORT_TOO_MANY_ROWS", "Có quá nhiều buổi học. Hãy chia ảnh thành các phần nhỏ hơn.")
+    rows = [
+        {**draft, "row": number, "one_off_date": draft["one_off_date"] or ""}
+        for number, draft in enumerate(drafts, start=1)
+    ]
+    return {"revision": revision, "rows": rows, "warnings": warnings}
+
+
+@router.post("/image-imports")
+def import_image_rows(command: ImageImport, current: Session = Depends(planner)):
+    with database(write=True) as conn:
+        draft = load_draft(conn, current.user.id, for_update=True)
+        check_revision(draft, command.expected_revision)
+        previous = draft.saved_data()
+        for row in command.rows:
+            if row.repeat.strip() and row.one_off_date.strip():
+                raise WebError(422, "IMAGE_IMPORT_ROW_INVALID", f"{row.name}. Chỉ chọn thứ lặp hoặc ngày cụ thể.")
+            report = draft.service.submit_fixed_task(row.model_dump())
+            if report.has_errors():
+                raise WebError(422, "IMAGE_IMPORT_ROW_INVALID", f"Hãy kiểm tra việc {row.name}.", report_data(report))
+        save_draft(conn, current.user.id, draft, previous)
+    mysql_sync.sync_draft(current.user.id, draft.service.data, draft.colors)
     return describe(draft)
 
 
