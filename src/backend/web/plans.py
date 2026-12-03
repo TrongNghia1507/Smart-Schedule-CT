@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.state_codec import base_of, blocks_and_events, dump_state, load_planning_session, ui_code
 from conflict_resolver.ai.advisor import get_settings
-from conflict_resolver.manual_move import move_block
+from conflict_resolver.manual_move import move_block, resize_reserve
 from conflict_resolver.models import Policy, WEEK
 from conflict_resolver.planning import PlanningSession, context_from_snapshot
 from conflict_resolver.presentation import describe_changes
@@ -58,6 +58,13 @@ class MoveRequest(VersionedOperation):
     ref_id: str = Field(min_length=1, max_length=100)
     old_start: int = Field(ge=0, lt=WEEK, strict=True)
     new_start: int = Field(ge=0, lt=WEEK, strict=True)
+
+
+class ReserveRequest(VersionedOperation):
+    kind: Literal["prep", "after", "break"]
+    ref_id: str = Field(min_length=1, max_length=100)
+    old_start: int = Field(ge=0, lt=WEEK, strict=True)
+    minutes: int = Field(ge=0, le=90, strict=True)
 
 
 def stored_plan(conn, user_id, plan_id, *, for_update=False):
@@ -141,6 +148,13 @@ def localized_events(week, entries, windows, state, lang, *, allow_move=False):
     for block, event in blocks_and_events(week, entries, windows, {**state, "lang": lang}):
         task_id = ui_code(block.ref_id, state.get("fixed_ui_ids", {}))
         event["extendedProps"] = {"task_id": task_id, "kind": block.kind}
+        if block.reserve_kind:
+            event["extendedProps"]["reserve_kind"] = block.reserve_kind
+            if allow_move:
+                event["extendedProps"]["planned_reserve"] = {
+                    "kind": block.reserve_kind, "ref_id": block.ref_id,
+                    "old_start": block.start if block.session_start is None else block.session_start,
+                }
         if allow_move and block.kind in {"deadline", "fixed"}:
             event["editable"] = True
             event["extendedProps"]["planned_move"] = {"kind": block.kind, "ref_id": block.ref_id, "old_start": block.start}
@@ -346,17 +360,28 @@ def apply(plan_id: UUID, data: ApplyRequest, lang: Language = "vi", current: Ses
 
 @router.post("/{plan_id}/move")
 def move(plan_id: UUID, data: MoveRequest, lang: Language = "vi", current: Session = Depends(planner)):
+    return adjust_plan(plan_id, data, lang, current, "move", move_block)
+
+
+@router.post("/{plan_id}/reserve")
+def reserve(plan_id: UUID, data: ReserveRequest, lang: Language = "vi", current: Session = Depends(planner)):
+    if data.kind != "prep" and data.minutes > 60:
+        raise WebError(422, "INVALID_INPUT", "Thời lượng tối đa là 60 phút.")
+    return adjust_plan(plan_id, data, lang, current, "reserve", resize_reserve)
+
+
+def adjust_plan(plan_id, data, lang, current, operation, update):
     user_id, plan_id = current.user.id, str(plan_id)
     request = {**data.model_dump(mode="json"), "plan_id": plan_id}
     with database(write=True) as conn:
         row, state = stored_plan(conn, user_id, plan_id, for_update=True)
-        prior = cached_operation(conn, user_id, data.operation_id, "move", request)
+        prior = cached_operation(conn, user_id, data.operation_id, operation, request)
         if prior is None:
             require_current(conn, user_id, row, for_update=True)
             verify_version(state, data.expected_version)
             session = load_planning_session(state)
-            context, result = move_block(session.context, session.cached_plan, kind=data.kind, ref_id=data.ref_id,
-                                         old_start=data.old_start, new_start=data.new_start)
+            fields = data.model_dump(exclude={"expected_version", "operation_id"})
+            context, result = update(session.context, session.cached_plan, **fields)
             if context is not session.context:
                 session.context = context
                 session.cached_plan = result
@@ -365,7 +390,7 @@ def move(plan_id: UUID, data: MoveRequest, lang: Language = "vi", current: Sessi
                 state = dump_state(session, result, {**base_of(state), "manual_adjusted": True})
                 mysql_sync.mirror_manual_move(conn, user_id, state)
                 conn.execute("UPDATE web_plans SET state=? WHERE id=?", (encode(state), plan_id))
-            save_operation(conn, user_id, data.operation_id, "move", request, state)
+            save_operation(conn, user_id, data.operation_id, operation, request, state)
         else:
             state = prior
     return present(user_id, plan_id, row["draft_revision"], state, lang)

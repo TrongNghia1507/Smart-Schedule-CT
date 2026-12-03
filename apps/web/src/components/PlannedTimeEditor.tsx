@@ -1,11 +1,32 @@
 import { useState } from 'react'
-import type { PlannedMove } from '../lib/api'
+import type { PlannedMove, ReserveKind } from '../lib/api'
 import { dateInWeek } from '../lib/dates'
 import type { T } from './ui'
 
 export function minuteInWeek(value: string, week: string) {
   const start = Date.parse(`${value.slice(0, 16)}Z`)
   return (start - Date.parse(`${week}T00:00Z`)) / 60000
+}
+
+export function ReserveEditor({ kind, duration, planned, busy, save, t }: {
+  kind: ReserveKind; duration: number; planned: boolean; busy: boolean; save: (minutes: number) => void; t: T
+}) {
+  const [minutes, setMinutes] = useState(String(duration))
+  const defaultHint = kind === 'prep' ? t('Khối kết thúc ngay khi công việc bắt đầu.', 'This block ends when the task starts.') :
+    t('Khối bắt đầu ngay khi công việc kết thúc.', 'This block starts when the task ends.')
+  return <form className="form-stack planned-time" data-track onSubmit={event => {
+    event.preventDefault()
+    save(Number(minutes))
+  }}>
+    <p className="editor-hint">{defaultHint}{!planned && ` ${t('Nếu công việc lặp lại, thay đổi áp dụng cho cả chuỗi.', 'For recurring tasks, this applies to the whole series.')}`}</p>
+    <label>{t('Thời lượng (phút)', 'Duration (minutes)')}
+      <input type="number" required min={0} max={kind === 'prep' ? 90 : 60} step={kind === 'break' ? 5 : 1}
+        value={minutes} disabled={busy} onChange={event => setMinutes(event.target.value)} />
+    </label>
+    <button className="primary" disabled={busy || minutes === '' || Number(minutes) === duration}>
+      {busy ? t('Đang cập nhật…', 'Updating…') : t('Lưu thời lượng', 'Save duration')}
+    </button>
+  </form>
 }
 
 export function PlannedTimeEditor({ block, initialStart, duration, week, buffer = 0, busy, save, t }: {

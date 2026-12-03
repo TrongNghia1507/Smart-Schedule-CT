@@ -30,8 +30,8 @@ export function ErrorBox({ error, t, reload }: { error: unknown; t: T; reload?: 
   </div>
 }
 
-export function Modal({ title, onClose, children, busy = false, wide, t }: {
-  title: string; onClose: () => void; children: ReactNode; busy?: boolean; wide?: boolean; t: T
+export function Modal({ title, onClose, children, busy = false, wide, editor, t }: {
+  title: string; onClose: () => void; children: ReactNode; busy?: boolean; wide?: boolean; editor?: boolean; t: T
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -43,7 +43,8 @@ export function Modal({ title, onClose, children, busy = false, wide, t }: {
   function close() {
     if (!busy && ref.current && confirmDiscard(ref.current, t)) onClose()
   }
-  return <dialog ref={ref} aria-labelledby={titleId} className={wide ? 'wide-dialog' : undefined} onCancel={event => { event.preventDefault(); close() }}>
+  return <dialog ref={ref} aria-labelledby={titleId} className={wide ? 'wide-dialog' : editor ? 'editor-dialog' : undefined}
+    onCancel={event => { event.preventDefault(); close() }}>
     <div className="section-head"><h2 id={titleId}>{title}</h2>
       <button className="icon-button" onClick={close} disabled={busy} aria-label={t('Đóng', 'Close')}>×</button>
     </div>

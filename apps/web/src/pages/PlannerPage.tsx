@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EventApi, EventDropArg } from '@fullcalendar/core'
 import { blockType, Calendar } from '../components/Calendar'
-import { minuteInWeek, PlannedTimeEditor } from '../components/PlannedTimeEditor'
+import { minuteInWeek, PlannedTimeEditor, ReserveEditor } from '../components/PlannedTimeEditor'
 import { ErrorBox, Icon, Issues, Modal, type T } from '../components/ui'
-import { API, type Client, type Draft, type Lang, type Option, type Plan, type PlannedMove, type Preview } from '../lib/api'
+import { API, type Client, type Draft, type Lang, type Option, type Plan, type PlannedMove, type PlannedReserve,
+  type Preview, type ReserveKind } from '../lib/api'
 import { currentMonday, weekLabel } from '../lib/dates'
 import { TaskEditor, type ChangeDraft, type Edit } from './DraftPage'
 
@@ -222,6 +223,22 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     }
   }
 
+  function saveReserve(minutes: number) {
+    if (!selectedReserveKind) return
+    void perform(async () => {
+      if (visiblePlan && selectedReserve) {
+        const next = await sendOperation<Plan>(`/plans/${visiblePlan.id}/reserve?lang=${lang}`,
+          { ...selectedReserve, expected_version: visiblePlan.version, minutes })
+        setPlan(next)
+      } else if (!visiblePlan && eventTask && selectedReserveKind !== 'break') {
+        const field = selectedReserveKind === 'prep' ? 'prep_min' : 'after_min'
+        await change({ action: 'task', fixed: true, task_id: eventTask.id, fields: { ...eventTask, [field]: minutes } })
+      }
+      setSelected(null)
+      setStatus(t('Đã cập nhật thời lượng khối đi kèm.', 'Reserved duration updated.'))
+    })
+  }
+
   function savePlan() {
     if (!activePlan) return
     void perform(async () => {
@@ -246,6 +263,19 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const shownEvents = visiblePlan?.events ?? shownPreview?.events ?? []
   const moveEvent = visiblePlan || shownPreview ? move : undefined
   const selectedMove = selected?.extendedProps.planned_move as PlannedMove | undefined
+  const selectedReserve = selected?.extendedProps.planned_reserve as PlannedReserve | undefined
+  const kind = selected?.extendedProps.kind
+  const selectedReserveKind = (selected?.extendedProps.reserve_kind ??
+    (kind === 'prep' || kind === 'after' ? kind : undefined)) as ReserveKind | undefined
+  const editReserve = selectedReserveKind && (visiblePlan ? selectedReserve : eventTask)
+  const linkedMinutes = (type: ReserveKind, before = false) => {
+    if (!selected) return 0
+    const linked = shownEvents.find(event =>
+      event.extendedProps?.task_id === selected.extendedProps.task_id &&
+      (event.extendedProps?.reserve_kind ?? event.extendedProps?.kind) === type &&
+      (before ? event.end === selected.startStr : event.start === selected.endStr))
+    return linked ? minuteInWeek(String(linked.end), week) - minuteInWeek(String(linked.start), week) : 0
+  }
   return <>
     <div className="page-heading calendar-heading"><div><h1>{t('Lịch tuần', 'Weekly calendar')}</h1>
       <p className="date-label"><Icon name="calendar" />{weekLabel(week, lang)}</p></div>
@@ -279,12 +309,14 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
         <div className="calendar-legend">
           <span><i className={visiblePlan ? 'swatch planned-fixed' : 'swatch fixed'} />{t('Việc cố định', 'Fixed tasks')}</span>
           {visiblePlan && <span><i className="swatch deadline" />{t('Việc có hạn chót', 'Deadline tasks')}</span>}
-          <span><i className="swatch reserve" />{t('Nghỉ / chuẩn bị / di chuyển', 'Breaks / preparation / travel')}</span>
+          <span><i className="swatch reserve-prep" />{blockType('prep', t)}</span>
+          <span><i className="swatch reserve-after" />{blockType('after', t)}</span>
+          {visiblePlan && <span><i className="swatch reserve-break" />{blockType('break', t)}</span>}
           <span><i className="swatch sleep" />{t('Giờ ngủ', 'Sleep')} {!visiblePlan && <>{draft.settings.sleep.start}–{draft.settings.sleep.end}</>}</span>
           <span><i className="swatch current-time" />{t('Giờ hiện tại', 'Current time')}</span>
         </div>
-        <p className="muted">{visiblePlan ? t('Kéo khối để dời theo bước 5 phút hoặc bấm vào khối để nhập giờ chính xác.',
-          'Drag blocks in 5-minute steps or select one to enter an exact time.') :
+        <p className="muted">{visiblePlan ? t('Kéo công việc để dời theo bước 5 phút. Bấm vào khối để chỉnh giờ, sửa công việc hoặc đổi thời lượng đi kèm.',
+          'Drag a task in 5-minute steps. Select a block to edit its time, task, or reserved duration.') :
           t('Bấm để sửa việc cố định hoặc kéo theo bước 10 phút. Nếu việc lặp lại, thay đổi áp dụng cho cả chuỗi.',
             'Select a fixed task to edit or drag it in 10-minute steps. A move changes the entire recurring series.')}</p>
       </section>
@@ -360,22 +392,31 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
       <Calendar events={shownEvents} week={week} lang={lang} t={t} mode={calendarMode} expanded onEvent={showEvent} onDrop={moveEvent} />
     </Modal>}
     {edit && <TaskEditor edit={edit} draft={draft} change={change} close={() => setEdit(null)} reload={refresh} t={t} />}
-    {selected && <Modal title={selected.title} onClose={() => { setSelected(null); setError(null) }} busy={busy} t={t}>
+    {selected && <Modal title={selectedReserveKind ? `${blockType(selectedReserveKind, t)} · ${eventTask?.name ?? selected.title}` : selected.title}
+      onClose={() => { setSelected(null); setError(null) }} busy={busy} editor t={t}>
       <ErrorBox error={error} t={t} reload={refresh} />
       <dl className="details-list">
-        <dt>{t('Loại', 'Type')}</dt><dd>{blockType(selected.extendedProps.kind === 'reserve' && !selected.extendedProps.task_id ? 'rest' : selected.extendedProps.kind, t)}</dd>
+        <dt>{t('Loại', 'Type')}</dt><dd>{blockType(selectedReserveKind ?? kind, t)}</dd>
         <dt>{t('Giờ', 'Time')}</dt><dd>{selected.startStr.slice(0, 16).replace('T', ' ')} → {selected.endStr.slice(0, 16).replace('T', ' ')}</dd>
         {duration != null && <><dt>{t('Thời lượng khối', 'Block duration')}</dt><dd>{duration}′</dd></>}
-        {deadline && <><dt>{t('Hạn chót', 'Deadline')}</dt><dd>{deadline.deadline.replace('T', ' ')}</dd>
+        {!selectedReserveKind && deadline && <><dt>{t('Hạn chót', 'Deadline')}</dt><dd>{deadline.deadline.replace('T', ' ')}</dd>
           <dt>{t('Mức quan trọng', 'Importance')}</dt><dd>{deadline.importance}/3</dd>
           <dt>{t('Bắt buộc', 'Required')}</dt><dd>{deadline.mandatory ? t('Có', 'Yes') : t('Không', 'No')}</dd>
           <dt>{t('Tổng thời lượng', 'Total duration')}</dt><dd>{deadline.remaining_min}′</dd>
           {deadline.slack_min !== null && <><dt>{t('Còn trước hạn', 'Time before deadline')}</dt><dd>{deadline.slack_min}′</dd></>}</>}
-        {eventTask?.start && <><dt>{t('Thời gian chuẩn bị', 'Preparation time')}</dt><dd>{eventTask.prep_min}′</dd>
-          <dt>{t('Thời gian dự trù', 'Travel time')}</dt><dd>{eventTask.after_min}′</dd></>}
+        {selectedMove?.kind === 'fixed' && <><dt>{t('Thời gian chuẩn bị', 'Preparation time')}</dt><dd>{linkedMinutes('prep', true)}′</dd>
+          <dt>{t('Thời gian dự trù', 'Travel time')}</dt><dd>{linkedMinutes('after')}′</dd></>}
       </dl>
+      {editReserve && selectedReserveKind && duration != null && <ReserveEditor kind={selectedReserveKind} duration={duration}
+        planned={Boolean(visiblePlan)} busy={busy} save={saveReserve} t={t} />}
       {visiblePlan && selectedMove && duration != null && <PlannedTimeEditor block={selectedMove} initialStart={selected.startStr} duration={duration}
-        week={week} buffer={deadline?.buffer_min} busy={busy} save={start => movePlannedBlock(selectedMove, start)} t={t} />}
+        week={week} buffer={linkedMinutes('break')} busy={busy} save={start => movePlannedBlock(selectedMove, start)} t={t} />}
+      {eventTask && (kind === 'fixed' || kind === 'deadline') && <div className="inline end">
+        <button type="button" disabled={busy} onClick={() => {
+          setSelected(null)
+          setEdit({ fixed: kind === 'fixed', task: eventTask, fromPlan: Boolean(visiblePlan) })
+        }}>{t('Sửa công việc', 'Edit task')}</button>
+      </div>}
     </Modal>}
     {savedRecordId && <Modal title={t('Đã lưu lịch', 'Schedule saved')} onClose={() => setSavedRecordId(null)} t={t}>
       <p>{t('Bạn có thể xem lại lịch vừa lưu trong mục Lịch sử.', 'You can find your saved schedule in History.')}</p>

@@ -3,7 +3,7 @@ import { ErrorBox, Icon, Issues, Modal, type T } from '../components/ui'
 import { API, type Client, type Draft, type Issue, type Lang, type Task } from '../lib/api'
 import { dateInWeek } from '../lib/dates'
 
-export type Edit = { fixed: boolean; task?: Task; inline?: boolean; field?: string }
+export type Edit = { fixed: boolean; task?: Task; inline?: boolean; field?: string; fromPlan?: boolean }
 type ImportPreview = { revision: number; valid: number; unknown: string[]; rows: { line: number; issues: Issue[] }[] }
 type Change = Record<string, unknown> & { action: string }
 type WeekSettings = { week_start: string; sleep_start: string; sleep_end: string }
@@ -89,6 +89,8 @@ export function TaskEditor({ edit, draft, change, close, reload, t }: {
     <label>{label}<input name={name} type="number" min={min} max={max} step={step}
       defaultValue={row[name] ?? defaultValue} required={name === 'remaining_min'} /></label>
   const editor = <form className="form-stack task-editor" data-track onSubmit={submit}>
+    {edit.fromPlan && <p className="editor-hint">{t('Thay đổi này cập nhật dữ liệu của cả công việc. Hãy chạy xếp lịch để tạo lịch từ dữ liệu mới.',
+      'This changes the task in your input. Run the scheduler to build a new schedule from it.')}</p>}
     <label>{t('Tên công việc', 'Task name')}<input name="name" defaultValue={row.name} maxLength={100} required /></label>
     {fixed ? <>
       <div className="form-grid">
@@ -172,7 +174,7 @@ export function TaskEditor({ edit, draft, change, close, reload, t }: {
     </div>}
   </form>
   return edit.inline ? editor : <Modal title={row.id ? t('Sửa công việc', 'Edit task') : t('Thêm công việc', 'Add task')}
-    onClose={close} busy={busy} t={t}>{editor}</Modal>
+    onClose={close} busy={busy} editor t={t}>{editor}</Modal>
 }
 
 type Column = { key: string; label: string; choices?: [string, string][]; type?: string; display?: (row: Task) => string }
@@ -331,20 +333,30 @@ function CsvGuide({ week, t }: { week: string; t: T }) {
       t('mandatory Có/Không (Có), importance 1–3 (2), focus high/low (high), buffer_min 0–60 chia hết cho 5 (15), earliest_start, chunk_min và chunk_max (high 45/90, low 30/60)',
         'mandatory Yes/No (Yes), importance 1–3 (2), focus high/low (high), buffer_min 0–60 in multiples of 5 (15), earliest_start, chunk_min and chunk_max (high 45/90, low 30/60)')],
   ]
-  return <details><summary>{t('Hướng dẫn định dạng CSV', 'CSV format guide')}</summary>
-    <p>{t('Dùng một tệp UTF-8 có dòng tiêu đề, phân tách bằng dấu phẩy. Điền fixed hoặc deadline vào task_type. Để trống các cột không áp dụng. Dòng hợp lệ được thêm vào bản nháp.',
-      'Use one UTF-8 file with a header row and comma separators. Set task_type to fixed or deadline and leave unrelated columns blank. Valid rows are added to the draft.')}</p>
+  return <details className="csv-guide"><summary>{t('Hướng dẫn định dạng CSV', 'CSV format guide')}</summary>
+    <p>{t('Lưu tệp UTF-8 có dòng tiêu đề và dùng dấu phẩy để ngăn cột. Trong cột', 'Save a UTF-8 file with a header row and comma separators. In')}
+      {' '}<code>task_type</code>{' '}{t('điền', 'enter')}{' '}<code>fixed</code>{' '}{t('hoặc', 'or')}{' '}<code>deadline</code>.
+      {' '}{t('Để trống cột không áp dụng. Dòng hợp lệ được thêm vào bản nháp.',
+        'Leave unrelated columns blank. Valid rows are added to the draft.')}</p>
+    <dl className="csv-formats">
+      <div><dt>{t('Giờ', 'Time')}</dt><dd><code>HH:mm</code><span>08:30</span></dd></div>
+      <div><dt>{t('Ngày', 'Date')}</dt><dd><code>dd/mm/yyyy</code><span>{sunday}</span></dd></div>
+      <div><dt>{t('Hạn chót hoặc bắt đầu sớm nhất', 'Deadline or earliest start')}</dt>
+        <dd><code>dd/mm/yyyy HH:mm</code><span>{sunday} 23:59</span></dd></div>
+    </dl>
+    <p className="muted">{t('HH là giờ, mm sau dấu hai chấm là phút, dd là ngày và mm giữa hai dấu gạch chéo là tháng.',
+      'HH is the hour, mm after a colon is minutes, dd is the day, and mm between slashes is the month.')}
+      {' '}{t('Giờ kết thúc chấp nhận', 'End times accept')}{' '}<code>24:00</code>.</p>
     <div className="table-wrap"><table><thead><tr>
       <th>{t('Loại', 'Type')}</th><th>{t('Cột bắt buộc', 'Required columns')}</th><th>{t('Cột tùy chọn và mặc định', 'Optional columns and defaults')}</th>
     </tr></thead><tbody>{rows.map(([kind, required, optional]) => <tr key={kind}>
       <th scope="row">{kind}</th><td>{required}</td><td>{optional}</td>
     </tr>)}</tbody></table></div>
-    <p>{t('Dùng HH:mm cho giờ, dd/mm/yyyy cho ngày và dd/mm/yyyy HH:mm cho hạn chót hoặc giờ bắt đầu sớm nhất. Giờ kết thúc chấp nhận 24:00.',
-      'Use HH:mm for times, dd/mm/yyyy for dates, and dd/mm/yyyy HH:mm for deadlines or earliest starts. End times accept 24:00.')}</p>
-    <p>{t('Lặp theo khoảng T2->CN hoặc liệt kê "T2,T4". Đặt ô có dấu phẩy trong dấu nháy kép. Việc một lần để trống repeat và điền one_off_date.',
-      'Use a range such as T2->CN or a list such as "T2,T4". Quote cells containing commas. For one-off tasks, leave repeat blank and fill in one_off_date.')}</p>
-    <p>{t(`Nhập thời lượng bằng phút. Nếu không có hạn chót cụ thể, dùng ${sunday} 23:59 trong cột deadline cho tuần đang lập lịch.`,
-      `Enter durations in minutes. For a task without a specific deadline, put ${sunday} 23:59 in the deadline column for this planning week.`)}</p>
+    <p>{t('Lặp theo khoảng', 'Use a range such as')}{' '}<code>T2-&gt;CN</code>{' '}{t('hoặc liệt kê', 'or a list such as')}{' '}<code>"T2,T4"</code>.
+      {' '}{t('Đặt ô có dấu phẩy trong dấu nháy kép. Với việc một lần, để trống', 'Quote cells containing commas. For one-off tasks, leave')}
+      {' '}<code>repeat</code>{' '}{t('và điền', 'blank and fill in')}{' '}<code>one_off_date</code>.</p>
+    <p>{t('Nhập thời lượng bằng phút. Nếu không có hạn chót cụ thể, dùng', 'Enter durations in minutes. For a task without a specific deadline, enter')}
+      {' '}<code>{sunday} 23:59</code>{' '}{t('trong cột', 'in the')} <code>deadline</code>{t(' cho tuần đang lập lịch.', ' column for this planning week.')}</p>
   </details>
 }
 

@@ -69,3 +69,58 @@ def move_block(context: ConflictContext, result: PlanResult, *, kind: str, ref_i
 
     updated = context.model_copy(update={"fixed_tasks": fixed, "schedule_version": context.schedule_version + 1})
     return updated, result.model_copy(update={"chunks": chunks, "solver_status": "FEASIBLE"})
+
+
+def resize_reserve(context: ConflictContext, result: PlanResult, *, kind: str, ref_id: str,
+                   old_start: int, minutes: int) -> tuple[ConflictContext, PlanResult]:
+    """Keep a reserve attached to its work session or fixed occurrence."""
+    fixed, chunks = context.fixed_tasks, result.chunks
+    edited_chunk = None
+    piece = None
+    if kind == "break":
+        if minutes % 5:
+            raise ValueError("Thời gian nghỉ phải chia hết cho 5 phút.")
+        edited_chunk = next((c for c in chunks if c.task_id == ref_id and c.start == old_start), None)
+        if edited_chunk is None:
+            raise ValueError("Không tìm thấy phiên làm việc.")
+        start, end = edited_chunk.end, edited_chunk.end + minutes
+        task = next(t for t in context.tasks if t.id == ref_id)
+        if end > task.deadline:
+            raise ValueError("Công việc và thời gian nghỉ phải kết thúc trước hoặc đúng hạn.")
+        if end == edited_chunk.buffer_end:
+            return context, result
+    else:
+        suffix = ".prep" if kind == "prep" else ".back"
+        piece = next((item for item in fixed if item.id == ref_id and item.interval.start == old_start
+                      and item.ancillary and item.id.endswith(suffix)), None)
+        if piece is None:
+            raise ValueError("Không tìm thấy khối thời gian đi kèm.")
+        group_id = piece.group or piece.id.rsplit(".", 1)[0]
+        group = [item.interval for item in fixed if not item.ancillary
+                 and (item.group or item.id.rsplit(".", 1)[0]) == group_id]
+        if not group:
+            raise ValueError("Không tìm thấy công việc đi kèm.")
+        if minutes == piece.interval.end - piece.interval.start:
+            return context, result
+        if kind == "prep":
+            end = min(interval.start for interval in group)
+            start = end - minutes
+        else:
+            start = max(interval.end for interval in group)
+            end = start + minutes
+
+    remaining = [item for item in fixed if item is not piece]
+    if minutes:
+        available = contiguous_free_slots(context.model_copy(update={"fixed_tasks": remaining}))
+        if not _fits(start, end, available):
+            raise ValueError("Khung giờ này trùng với giờ ngủ hoặc việc cố định.")
+        occupied = [(c.start, c.buffer_end) for c in chunks if c is not edited_chunk]
+        if _overlaps(start, end, occupied):
+            raise ValueError("Khung giờ này trùng với công việc khác hoặc thời gian nghỉ.")
+
+    if edited_chunk is not None:
+        chunks = [c.model_copy(update={"buffer_end": end}) if c is edited_chunk else c for c in chunks]
+    if piece is not None and minutes:
+        remaining.append(piece.model_copy(update={"interval": Interval(start=start, end=end)}))
+    updated = context.model_copy(update={"fixed_tasks": remaining, "schedule_version": context.schedule_version + 1})
+    return updated, result.model_copy(update={"chunks": chunks, "solver_status": "FEASIBLE"})

@@ -22,7 +22,9 @@ const vnClock = new Intl.DateTimeFormat('sv-SE', {
 export function blockType(kind: string, t: T) {
   if (kind === 'fixed') return t('Việc cố định', 'Fixed task')
   if (kind === 'deadline') return t('Việc có hạn chót', 'Deadline task')
-  if (kind === 'prep' || kind === 'after' || kind === 'reserve') return t('Chuẩn bị / di chuyển', 'Preparation / travel')
+  if (kind === 'prep') return t('Chuẩn bị', 'Preparation')
+  if (kind === 'after') return t('Di chuyển', 'Travel')
+  if (kind === 'break' || kind === 'reserve') return t('Nghỉ giữa phiên', 'Session break')
   return kind === 'sleep' ? t('Giờ ngủ', 'Sleep') : t('Nghỉ ngơi', 'Rest')
 }
 
@@ -91,12 +93,17 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
     }
   }, [view, date])
   const canDrag = Boolean(onDrop)
+  const canSelect = Boolean(onEvent)
   const calendarEvents = useMemo(() => events.map(event => {
     if (reservedKinds.has(event.extendedProps?.kind)) {
-      return { ...event, display: 'background', editable: false, interactive: false }
+      const kind = event.extendedProps?.reserve_kind ?? event.extendedProps?.kind
+      const color = kind === 'prep' ? 'prep' : kind === 'after' ? 'after' : 'break'
+      return { ...event, display: 'auto', editable: false, interactive: canSelect,
+        backgroundColor: `var(--band-${color})`, borderColor: `var(--band-${color}-edge)`,
+        textColor: 'var(--band-ink)', classNames: ['reserve-card', `reserve-${color}`] }
     }
     return !canDrag && event.editable ? { ...event, editable: false } : event
-  }), [events, canDrag])
+  }), [events, canDrag, canSelect])
   const visibleEvents = view === 'week' ? calendarEvents : calendarEvents.filter(event => {
     if (typeof event.start !== 'string') return false
     return event.start.slice(0, 10) <= day && (typeof event.end !== 'string' || event.end.slice(0, 10) >= day)
@@ -149,7 +156,7 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
       eventDidMount={({ el, event, isMirror, timeText }) => {
         if (event.title) el.title = [event.title, timeText].filter(Boolean).join(' · ')
         const kind = event.extendedProps.kind
-        if (!isMirror && event.start && (kind === 'fixed' || kind === 'deadline')) {
+        if (!isMirror && event.start && kind !== 'sleep') {
           const startMinutes = event.start.getUTCHours() * 60 + event.start.getUTCMinutes()
           el.style.setProperty('--event-arrival', `${Math.floor(startMinutes / 30) * 5}ms`)
           el.classList.add('glass-timed-event')
@@ -157,7 +164,10 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
       }}
       eventContent={event => {
         const kind = event.event.extendedProps.kind
-        if (kind === 'sleep' || reservedKinds.has(kind)) return null
+        if (kind === 'sleep') return null
+        if (reservedKinds.has(kind)) return <div className="reserve-label">
+          {blockType(event.event.extendedProps.reserve_kind ?? kind, t)}
+        </div>
         return <div className="event-label">
           {event.timeText && <small>{event.timeText}</small>}
           <strong>{event.event.title}</strong>

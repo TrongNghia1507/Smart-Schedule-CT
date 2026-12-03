@@ -18,6 +18,8 @@ export type Option = {
   minimum: number | null; maximum: number | null; explanation: string | null; unplaced: Unplaced[]; events: EventInput[]
 }
 export type PlannedMove = { kind: 'deadline' | 'fixed'; ref_id: string; old_start: number }
+export type ReserveKind = 'prep' | 'after' | 'break'
+export type PlannedReserve = { kind: ReserveKind; ref_id: string; old_start: number }
 export type Plan = {
   id: string; draft_revision: number; week_start: string; version: number; optimal: boolean
   earlier: number; later: number; schedule_key: string | null; status: string; events: EventInput[]

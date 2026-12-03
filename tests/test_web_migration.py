@@ -486,6 +486,13 @@ def test_move_planned_blocks_preserves_duration_metrics_and_history():
 
         fixed = next(e for e in moved["events"] if e["extendedProps"]["kind"] == "fixed")
         fixed_selector = fixed["extendedProps"]["planned_move"]
+        prep = next(e["extendedProps"]["planned_reserve"] for e in moved["events"]
+                    if e["extendedProps"].get("reserve_kind") == "prep")
+        rejected = client.post(base + "/reserve", headers=headers, json={
+            **prep, "expected_version": moved["version"], "minutes": 90, "operation_id": str(uuid4()),
+        })
+        assert rejected.status_code == 422, rejected.text
+        assert client.get(base).json()["version"] == moved["version"]
         overlap = client.post(base + "/move", headers=headers, json={
             **fixed_selector, "expected_version": moved["version"], "new_start": new_start + 65,
             "operation_id": str(uuid4()),
@@ -499,6 +506,30 @@ def test_move_planned_blocks_preserves_duration_metrics_and_history():
         updated = client.get(base).json()
         assert updated["version"] == moved["version"] + 1
         assert {e["start"][-8:] for e in updated["events"] if e["extendedProps"]["kind"] == "reserve"} >= {"12:50:00", "14:00:00"}
+
+        def reserve_event(which):
+            return next(e for e in updated["events"] if e["extendedProps"].get("reserve_kind") == which)
+
+        for which, minutes in (("prep", 20), ("after", 25), ("break", 20)):
+            body = {**reserve_event(which)["extendedProps"]["planned_reserve"], "expected_version": updated["version"],
+                    "minutes": minutes, "operation_id": str(uuid4())}
+            resized = client.post(base + "/reserve", headers=headers, json=body)
+            assert resized.status_code == 200, resized.text
+            assert resized.json()["version"] == updated["version"] + 1
+            updated = resized.json()
+            assert client.post(base + "/reserve", headers=headers, json=body).json() == updated
+        assert reserve_event("prep")["start"].endswith("12:40:00")
+        assert reserve_event("prep")["end"].endswith("13:00:00")
+        assert reserve_event("after")["start"].endswith("14:00:00")
+        assert reserve_event("after")["end"].endswith("14:25:00")
+        assert reserve_event("break")["start"] == replacement["end"]
+        removed = client.post(base + "/reserve", headers=headers, json={
+            **reserve_event("after")["extendedProps"]["planned_reserve"], "expected_version": updated["version"],
+            "minutes": 0, "operation_id": str(uuid4()),
+        })
+        assert removed.status_code == 200, removed.text
+        updated = removed.json()
+        assert not any(e["extendedProps"].get("reserve_kind") == "after" for e in updated["events"])
         assert client.get(API + "/draft").json()["fixed_tasks"][0]["start"] == "11:00"
         rerun = client.post(API + "/plans", headers=headers, json={
             "expected_revision": updated["draft_revision"], "operation_id": str(uuid4()),
@@ -511,3 +542,4 @@ def test_move_planned_blocks_preserves_duration_metrics_and_history():
         assert saved.status_code == 201, saved.text
         assert saved.json()["selection"]["manual_adjusted"] is True
         assert saved.json()["result"]["chunks"][0]["start"] == new_start
+        assert saved.json()["result"]["chunks"][0]["buffer_end"] == new_start + 80

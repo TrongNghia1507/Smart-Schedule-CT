@@ -26,6 +26,8 @@ class Block:
     title: str
     kind: str
     ref_id: str = ""
+    reserve_kind: str | None = None
+    session_start: int | None = None
 
 
 def importance_colors(accent, level):
@@ -73,10 +75,12 @@ def schedule_blocks(entries, active_windows, lang="vi"):
                 title += f" ({indexes[entry.ref_id]}/{totals[entry.ref_id]})"
             blocks.append(Block(entry.start, entry.end, title, "deadline", entry.ref_id))
             if entry.buffer_end is not None and entry.buffer_end > entry.end:
-                blocks.append(Block(entry.end, entry.buffer_end, f"{buffer_title} · {title}", "reserve"))
+                blocks.append(Block(entry.end, entry.buffer_end, f"{buffer_title} · {title}",
+                                    "reserve", entry.ref_id, "break", entry.start))
         elif entry.end > entry.start:
             kind = "reserve" if entry.ancillary else "fixed"
-            blocks.append(Block(entry.start, entry.end, title, kind, entry.ref_id))
+            reserve = {"prep": "prep", "back": "after"}.get(entry.ref_id.rsplit(".", 1)[-1]) if entry.ancillary else None
+            blocks.append(Block(entry.start, entry.end, title, kind, entry.ref_id, reserve))
 
     previous_end = 0
     for window in sorted(active_windows, key=lambda item: item.start):
