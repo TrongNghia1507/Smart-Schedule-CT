@@ -406,6 +406,13 @@ CREATE TABLE web_plans (
     CONSTRAINT fk_web_plans_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE web_active_plans (
+    user_id INT UNSIGNED PRIMARY KEY,
+    plan_id VARCHAR(64) NOT NULL,
+    CONSTRAINT fk_web_active_plans_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_web_active_plans_plan FOREIGN KEY (plan_id) REFERENCES web_plans(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE web_history (
     seq         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE,
     user_id     INT UNSIGNED NOT NULL,

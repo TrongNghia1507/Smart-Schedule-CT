@@ -141,15 +141,18 @@ def test_rating_upsert_and_overview(db):
     repository.save_rating(u1.id, key, "2026-11-30", answers(overall=5), metrics, db)
     repository.save_rating(u2.id, key, "2026-11-30", answers(overall=2, sat=2, trade=-2), metrics, db)
     # chấm lại cùng lịch → cập nhật, không thêm dòng
-    repository.save_rating(u2.id, key, "2026-11-30", answers(overall=3, sat=2, trade=-2), metrics, db)
+    updated = {**answers(overall=3, sat=2, trade=-2), "adoption": "Phải chỉnh nhiều (từ 3 chỗ)"}
+    repository.save_rating(u2.id, key, "2026-11-30", updated, metrics, db)
 
     data = repository.overview(db)
     k = data["kpi"]
     assert k["users_total"] == 2 and k["ratings_total"] == 2 and k["finalized_total"] == 2
     assert k["overall_mean"] == 4.0 and k["response_rate"] == 1.0
+    assert k["accepted_ratings"] == 1 and k["accept_rate"] == 0.5
     assert data["overall_distribution"][5] == 1 and data["overall_distribution"][3] == 1
     coverage = next(c for c in data["criteria"] if c["key"] == "coverage")
     assert coverage["satisfaction"] == 3.0 and coverage["importance"] == 5.0
+    assert coverage["low_count"] == 1 and coverage["low_share"] == 0.5
     assert coverage["priority_gap"] == pytest.approx((5 * 1 + 5 * 3) / 2)
     assert data["tradeoffs"][0]["toward_a"] == 1 and data["tradeoffs"][0]["balanced"] == 1
     assert data["problems"]["Quá nhiều phiên nhỏ lẻ"] == 2
@@ -159,3 +162,4 @@ def test_rating_upsert_and_overview(db):
 def test_overview_empty_db(db):
     data = repository.overview(db)
     assert data["kpi"]["users_total"] == 0 and data["kpi"]["nps"] is None and data["kpi"]["overall_mean"] is None
+    assert data["kpi"]["accepted_ratings"] == 0 and data["kpi"]["accept_rate"] is None

@@ -41,6 +41,17 @@ def free_slots(context: ConflictContext):
     return sorted(slots)
 
 
+def contiguous_free_slots(context: ConflictContext):
+    """Merge touching open intervals without creating artificial time boundaries."""
+    merged = []
+    for start, end in free_slots(context):
+        if merged and merged[-1][1] == start:
+            merged[-1] = (merged[-1][0], end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
 class ReferenceScheduler:
     name = "reference-first-fit"
 
@@ -435,21 +446,11 @@ class CoreScheduler:
                         },
                     }
                 )
-        # free_slots đã trừ fixed task và thời gian đã qua.
-        # Gộp khoảng liền nhau để không tạo ranh giới giả.
-        slots = []
-
-        for start, end in free_slots(context):
-            if slots and slots[-1][1] == start:
-                slots[-1] = (slots[-1][0], end)
-            else:
-                slots.append((start, end))
-
         # Phần bù của khoảng trống: giờ ngủ, fixed task, thời gian đã qua.
         blocked = []
         cursor = 0
 
-        for start, end in slots:
+        for start, end in contiguous_free_slots(context):
             if cursor < start:
                 blocked.append((cursor, start))
 

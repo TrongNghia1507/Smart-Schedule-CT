@@ -2,6 +2,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from io import BytesIO
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from backend.web.app import app
 from backend.web.migrate import migrate
 from backend.web.storage import db_path
+from conflict_resolver.planning import PlanningSession
 from user_portal import auth, rating_schema
 from user_portal.db import connect
 
@@ -231,6 +233,107 @@ def test_conflict_and_rating_survive_restart():
         assert admin.get(API + "/admin/ratings.csv", params={"empty": True}).content == b"\xef\xbb\xbf"
 
 
+@pytest.mark.parametrize(("option_id", "expected_minutes"), [(1, 0), (2, 260), (3, 420)])
+def test_rerun_keeps_verified_conflict_plan(option_id, expected_minutes, monkeypatch):
+    with TestClient(app) as client:
+        headers = register(client, "rerun_verified")
+        week = date(2026, 11, 23)
+        sunday = week + timedelta(days=6)
+        draft = change(client, headers, 0, action="settings", week_start=week.isoformat(),
+                       sleep_start="22:00", sleep_end="07:30").json()
+        draft = change(client, headers, draft["revision"], action="task", fixed=True, fields={
+            "name": "Việc cố định thử nghiệm", "one_off_date": sunday.isoformat(),
+            "start": "12:05", "end": "22:00", "removable_when_busy": "Có",
+        }).json()
+        draft = change(client, headers, draft["revision"], action="task", fixed=False, fields={
+            "name": "SP Hệ thống dd", "deadline": f"{sunday}T23:59", "earliest_start": f"{sunday}T07:30",
+            "remaining_min": 420, "chunk_min": 45, "chunk_max": 90, "buffer_min": 5,
+            "mandatory": "Không", "importance": 1,
+        }).json()
+        task = draft["deadline_tasks"][0]
+        for index in range(7):
+            day = week + timedelta(days=index % 6)
+            draft = change(client, headers, draft["revision"], action="task", fixed=False, fields={
+                "name": f"Việc khác {index + 1}", "deadline": f"{day}T12:00", "earliest_start": f"{day}T08:00",
+                "remaining_min": 60, "chunk_min": 60, "chunk_max": 60, "buffer_min": 0,
+            }).json()
+
+        def run(tab=client, *, later=60, earlier=0):
+            response = tab.post(API + "/plans", headers=headers, json={
+                "expected_revision": draft["revision"], "operation_id": str(uuid4()),
+                "earlier": earlier, "later": later,
+            })
+            assert response.status_code == 201, response.text
+            return response.json()
+
+        initial = run()
+        assert initial["metrics"]["tasks_fully_placed"] == 7
+        assert initial["unscheduled"] == [{"id": task["id"], "name": task["name"], "minutes": 420}]
+        incomplete = run()  # A run with no explicit choices can still be retried.
+        assert incomplete["id"] != initial["id"] and incomplete["unscheduled"] == initial["unscheduled"]
+        with connect(db_path()) as conn:
+            conn.execute("DELETE FROM web_active_plans")  # Rows created before the active-plan table existed.
+
+        path = f"{API}/plans/{initial['id']}"
+        analysis_request = {"task_id": task["id"], "expected_version": initial["version"]}
+        analysis = client.post(path + "/conflicts", headers=headers, json=analysis_request)
+        assert analysis.status_code == 200, analysis.text
+        option = analysis.json()["reports"][task["id"]]["options"][option_id - 1]
+        assert option["available"], option
+        selection = {**analysis_request, "option_id": option_id, "operation_id": str(uuid4())}
+        if option_id == 2:
+            assert option["maximum"] == expected_minutes
+            selection["duration"] = expected_minutes
+        response = client.post(path + "/apply", headers=headers, json=selection)
+        assert response.status_code == 200, response.text
+        accepted = response.json()
+        assert not accepted["unscheduled"]
+        assert accepted["metrics"]["tasks_fully_placed"] == accepted["metrics"]["tasks_total"]
+        assert accepted["deadline_details"].get(task["id"], {}).get("remaining_min", 0) == expected_minutes
+        assert accepted["applied"][0]["option_id"] == option_id
+        assert (not any(event["title"] == "Việc cố định thử nghiệm" for event in accepted["events"])) == (option_id == 3)
+        assert client.get(API + "/draft").json() == draft
+        assert client.get(API + "/plans/latest").json()["id"] == incomplete["id"]
+
+        def forbid_solver(_session):
+            pytest.fail("Rerunning a verified schedule must use its stored result")
+
+        with monkeypatch.context() as guard:
+            guard.setattr(PlanningSession, "plan", forbid_solver)
+            assert run() == accepted
+            assert run() == accepted
+            assert client.get(API + "/plans/latest").json() == accepted
+
+        different = run(later=0)
+        assert different["id"] != accepted["id"] and different["unscheduled"] == initial["unscheduled"]
+        assert run(earlier=15)["id"] != accepted["id"]
+        assert run() == accepted
+        assert client.get(API + "/plans/latest").json() == accepted
+        with TestClient(app, cookies=dict(client.cookies)) as reopened:
+            assert reopened.get(API + "/plans/latest").json() == accepted
+
+        if option_id == 2:
+            draft = change(client, headers, draft["revision"], action="task", fixed=False, task_id=task["id"],
+                           fields={**task, "remaining_min": 180}).json()
+            assert client.get(API + "/plans/latest").json() is None
+            # Both requests start solving before either has a result to reuse.
+            both_solving = Barrier(2)
+            solve = PlanningSession.plan
+
+            def solve_in_both_tabs(session):
+                both_solving.wait(timeout=5)
+                return solve(session)
+
+            with monkeypatch.context() as guard, TestClient(app, cookies=dict(client.cookies)) as other:
+                guard.setattr(PlanningSession, "plan", solve_in_both_tabs)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    first, second = [pool.submit(run, tab) for tab in (client, other)]
+                    changed = first.result()
+                    assert second.result() == changed
+            assert changed["id"] != accepted["id"] and not changed["applied"]
+            assert changed["deadline_details"][task["id"]]["remaining_min"] == 180
+
+
 def test_rating_prompt_counts_new_plans_per_account():
     def add_task(client, headers):
         draft = client.get(API + "/draft").json()
@@ -242,8 +345,8 @@ def test_rating_prompt_counts_new_plans_per_account():
         assert response.status_code == 200, response.text
         return response.json()["revision"]
 
-    def make_plan(client, headers, revision):
-        body = {"expected_revision": revision, "operation_id": str(uuid4())}
+    def make_plan(client, headers, revision, later=0):
+        body = {"expected_revision": revision, "operation_id": str(uuid4()), "later": later}
         response = client.post(API + "/plans", headers=headers, json=body)
         assert response.status_code == 201, response.text
         replay = client.post(API + "/plans", headers=headers, json=body)
@@ -264,21 +367,22 @@ def test_rating_prompt_counts_new_plans_per_account():
         first_saved = save(client, headers, first)
         assert first_saved["rating_prompt"] is False
         assert save(client, headers, first)["rating_prompt"] is False
+        assert make_plan(client, headers, revision)["id"] == first["id"]
         manual = client.post(f"{API}/history/{first_saved['id']}/rating", headers=headers)
         assert manual.json()["schedule_key"] == first_saved["schedule_key"]
-        make_plan(client, headers, revision)  # Generating a plan counts even without saving that plan.
-        third = make_plan(client, headers, revision)
+        make_plan(client, headers, revision, later=1)  # New plans count even without saving them.
+        third = make_plan(client, headers, revision, later=2)
         assert save(client, headers, third)["rating_prompt"] is True
         cookies = dict(client.cookies)
 
     with TestClient(app, cookies=cookies) as client, TestClient(app) as other:
         assert save(client, headers, third)["rating_prompt"] is False
-        for _ in range(2):
-            assert save(client, headers, make_plan(client, headers, revision))["rating_prompt"] is False
+        for later in (3, 4):
+            assert save(client, headers, make_plan(client, headers, revision, later))["rating_prompt"] is False
         other_headers = register(other, "other_cadence")
         other_revision = add_task(other, other_headers)
         assert save(other, other_headers, make_plan(other, other_headers, other_revision))["rating_prompt"] is False
-        sixth = make_plan(client, headers, revision)
+        sixth = make_plan(client, headers, revision, later=5)
         with TestClient(app, cookies=cookies) as second_tab, ThreadPoolExecutor(max_workers=2) as pool:
             saves = [pool.submit(save, tab, headers, sixth) for tab in (client, second_tab)]
             assert sorted(future.result()["rating_prompt"] for future in saves) == [False, True]
@@ -390,3 +494,116 @@ def test_legacy_draft_and_color_import(tmp_path):
         manual = client.post(API + "/history/old-schedule/rating", headers={"X-CSRF-Token": login.json()["csrf"]})
         assert manual.status_code == 200, manual.text
         assert client.get(f"{API}/ratings/{manual.json()['schedule_key']}").status_code == 200
+
+
+def test_move_planned_blocks_preserves_duration_metrics_and_history():
+    with TestClient(app) as client:
+        headers = register(client, "manual_calendar")
+        original_draft = client.get(API + "/draft").json()
+        week = (date.fromisoformat(original_draft["settings"]["week_start"]) + timedelta(days=7)).isoformat()
+        draft = change(client, headers, original_draft["revision"], action="settings",
+                       week_start=week, sleep_start="23:00", sleep_end="07:00")
+        assert draft.status_code == 200, draft.text
+        draft = change(client, headers, draft.json()["revision"], action="task", fixed=True, fields={
+            "name": "Buổi học", "one_off_date": week, "start": "11:00", "end": "12:00",
+            "prep_min": 10, "after_min": 15,
+        })
+        assert draft.status_code == 200, draft.text
+        draft = change(client, headers, draft.json()["revision"], action="task", fixed=False, fields={
+            "name": "Bài tập", "deadline": week + "T17:00", "remaining_min": 60,
+            "chunk_min": 60, "chunk_max": 60, "buffer_min": 10, "mandatory": "Có",
+        })
+        assert draft.status_code == 200, draft.text
+        response = client.post(API + "/plans", headers=headers, json={
+            "expected_revision": draft.json()["revision"], "operation_id": str(uuid4()),
+        })
+        assert response.status_code == 201, response.text
+        plan = response.json()
+        base = API + "/plans/" + plan["id"]
+        deadline = next(e for e in plan["events"] if e["extendedProps"]["kind"] == "deadline")
+        selector = deadline["extendedProps"]["planned_move"]
+        assert deadline["editable"]
+        for rejected_start in (360, 650, 990):
+            invalid = client.post(base + "/move", headers=headers, json={
+                **selector, "expected_version": plan["version"], "operation_id": str(uuid4()),
+                "new_start": rejected_start,
+            })
+            assert invalid.status_code == 422, invalid.text
+        assert client.get(base).json()["version"] == plan["version"]
+
+        new_start = 540 if selector["old_start"] != 540 else 570
+        request = {**selector, "expected_version": plan["version"], "operation_id": str(uuid4()), "new_start": new_start}
+        move = client.post(base + "/move", headers=headers, json=request)
+        assert move.status_code == 200, move.text
+        moved = move.json()
+        assert moved["version"] == plan["version"] + 1 and moved["manual_adjusted"]
+        assert not moved["optimal"] and moved["metrics"]["chunks_total"] == plan["metrics"]["chunks_total"]
+        assert moved["metrics"]["min_slack_min"] == 17 * 60 - new_start - 60
+        replacement = next(e for e in moved["events"] if e["extendedProps"]["kind"] == "deadline")
+        assert replacement["extendedProps"]["planned_move"]["old_start"] == new_start
+        assert replacement["end"].endswith(("10:00:00" if new_start == 540 else "10:30:00"))
+        assert any(e["start"] == replacement["end"] and not e["editable"]
+                   for e in moved["events"] if e["extendedProps"]["kind"] == "reserve")
+        assert client.post(base + "/move", headers=headers, json=request).json()["version"] == moved["version"]
+        stale = client.post(base + "/move", headers=headers, json={**request, "operation_id": str(uuid4())})
+        assert stale.status_code == 409 and stale.json()["code"] == "STALE_VERSION"
+
+        fixed = next(e for e in moved["events"] if e["extendedProps"]["kind"] == "fixed")
+        fixed_selector = fixed["extendedProps"]["planned_move"]
+        prep = next(e["extendedProps"]["planned_reserve"] for e in moved["events"]
+                    if e["extendedProps"].get("reserve_kind") == "prep")
+        rejected = client.post(base + "/reserve", headers=headers, json={
+            **prep, "expected_version": moved["version"], "minutes": 90, "operation_id": str(uuid4()),
+        })
+        assert rejected.status_code == 422, rejected.text
+        assert client.get(base).json()["version"] == moved["version"]
+        overlap = client.post(base + "/move", headers=headers, json={
+            **fixed_selector, "expected_version": moved["version"], "new_start": new_start + 65,
+            "operation_id": str(uuid4()),
+        })
+        assert overlap.status_code == 422
+        moved_fixed = client.post(base + "/move", headers=headers, json={
+            **fixed_selector, "expected_version": moved["version"], "new_start": 780,
+            "operation_id": str(uuid4()),
+        })
+        assert moved_fixed.status_code == 200, moved_fixed.text
+        updated = client.get(base).json()
+        assert updated["version"] == moved["version"] + 1
+        assert {e["start"][-8:] for e in updated["events"] if e["extendedProps"]["kind"] == "reserve"} >= {"12:50:00", "14:00:00"}
+
+        def reserve_event(which):
+            return next(e for e in updated["events"] if e["extendedProps"].get("reserve_kind") == which)
+
+        for which, minutes in (("prep", 20), ("after", 25), ("break", 20)):
+            body = {**reserve_event(which)["extendedProps"]["planned_reserve"], "expected_version": updated["version"],
+                    "minutes": minutes, "operation_id": str(uuid4())}
+            resized = client.post(base + "/reserve", headers=headers, json=body)
+            assert resized.status_code == 200, resized.text
+            assert resized.json()["version"] == updated["version"] + 1
+            updated = resized.json()
+            assert client.post(base + "/reserve", headers=headers, json=body).json() == updated
+        assert reserve_event("prep")["start"].endswith("12:40:00")
+        assert reserve_event("prep")["end"].endswith("13:00:00")
+        assert reserve_event("after")["start"].endswith("14:00:00")
+        assert reserve_event("after")["end"].endswith("14:25:00")
+        assert reserve_event("break")["start"] == replacement["end"]
+        removed = client.post(base + "/reserve", headers=headers, json={
+            **reserve_event("after")["extendedProps"]["planned_reserve"], "expected_version": updated["version"],
+            "minutes": 0, "operation_id": str(uuid4()),
+        })
+        assert removed.status_code == 200, removed.text
+        updated = removed.json()
+        assert not any(e["extendedProps"].get("reserve_kind") == "after" for e in updated["events"])
+        assert client.get(API + "/draft").json()["fixed_tasks"][0]["start"] == "11:00"
+        rerun = client.post(API + "/plans", headers=headers, json={
+            "expected_revision": updated["draft_revision"], "operation_id": str(uuid4()),
+        })
+        assert rerun.status_code == 201, rerun.text
+        assert rerun.json() == updated
+        saved = client.post(base + "/history", headers=headers, json={
+            "expected_version": updated["version"], "operation_id": str(uuid4()),
+        })
+        assert saved.status_code == 201, saved.text
+        assert saved.json()["selection"]["manual_adjusted"] is True
+        assert saved.json()["result"]["chunks"][0]["start"] == new_start
+        assert saved.json()["result"]["chunks"][0]["buffer_end"] == new_start + 80

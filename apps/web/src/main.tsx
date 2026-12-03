@@ -33,6 +33,10 @@ function App() {
   const [error, setError] = useState<unknown>(null)
   const [authNotice, setAuthNotice] = useState(false)
   const [page, setPage] = useState(initialPage)
+  const [menuOpen, setMenuOpen] = useState(() => {
+    const saved = localStorage.getItem('planner-menu')
+    return saved ? saved === 'open' : !matchMedia('(max-width: 950px)').matches
+  })
   const adminRoute = page === 'admin'
   const planner = session?.user.role === 'user' && !adminRoute
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -50,6 +54,10 @@ function App() {
     localStorage.setItem('lang', lang)
     localStorage.setItem('theme', theme)
   }, [lang, theme])
+
+  useEffect(() => {
+    localStorage.setItem('planner-menu', menuOpen ? 'open' : 'closed')
+  }, [menuOpen])
 
   useEffect(() => {
     let active = true
@@ -155,25 +163,35 @@ function App() {
     { id: 'rating', label: t('Đánh giá', 'Rate schedule'), icon: 'star' },
   ] as const
   const initials = session?.user.full_name.trim().split(/\s+/).slice(-2).map(word => [...word][0]).join('').toUpperCase()
-  const brand = <a href={base} className="brand" onClick={event => {
+  const menuLabel = menuOpen ? t('Thu gọn menu', 'Collapse menu') : t('Mở menu', 'Expand menu')
+  const brand = <a href={base} className="brand" aria-label="Smart Schedule CT" onClick={event => {
     if (planner && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault()
       navigate('input')
     }
-  }}><span className="brand-mark"><Icon name="clock" /></span><span>Smart Schedule <b>CT</b></span></a>
-  return <div className={planner ? 'app-shell planning-shell' : 'app-shell'} onChange={event => {
+  }}><span className="brand-mark"><Icon name="clock" /></span><span className="brand-title">Smart Schedule <b>CT</b></span></a>
+  return <div className={planner ? 'app-shell planning-shell' : 'app-shell'} data-menu={menuOpen ? 'open' : 'closed'} onChange={event => {
     const form = (event.target as HTMLElement).closest<HTMLFormElement>('form[data-track]')
     if (form) form.dataset.dirty = 'true'
   }}>
     {planner && <aside className="sidebar">
-      {brand}
-      <nav aria-label={t('Điều hướng chính', 'Main navigation')}>{tabs.map(({id, label, icon}) =>
-        <a key={id} href={base + (id === 'input' ? '' : id) + location.search} aria-current={page === id ? 'page' : undefined}
-          onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-            event.preventDefault()
-            navigate(id)
-          }}><Icon name={icon} /><span>{label}</span></a>)}</nav>
+      <div className="sidebar-head">
+        {brand}
+        <button type="button" className="icon-button sidebar-toggle" aria-expanded={menuOpen}
+          aria-controls="planner-navigation" aria-label={menuLabel} title={menuLabel} onClick={() => setMenuOpen(open => !open)}>
+          <Icon name="sidebar" />
+        </button>
+      </div>
+      <div id="planner-navigation" className="sidebar-nav">
+        <nav aria-label={t('Điều hướng chính', 'Main navigation')}>{tabs.map(({id, label, icon}) =>
+          <a key={id} href={base + (id === 'input' ? '' : id) + location.search} aria-label={label}
+            title={menuOpen ? undefined : label} aria-current={page === id ? 'page' : undefined}
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              navigate(id)
+            }}><Icon name={icon} /><span>{label}</span></a>)}</nav>
+      </div>
       {draft && <div className="sidebar-week">
         <Icon name="calendar" />
         <div><span>{t('Tuần lập lịch', 'Planning week')}</span><strong>{weekLabel(draft.settings.week_start, lang)}</strong></div>
@@ -210,7 +228,7 @@ function App() {
         'Password changed. Sign in again.')}</div>}
       <AuthPage key={String(adminRoute)} admin={adminRoute} t={t}
         onSession={value => { setAuthNotice(false); setSession(value) }} />
-    </> : <main className="workspace">
+    </> : <main className="workspace route-enter" key={page}>
       <ErrorBox error={error} t={t} reload={reload} />
       {askAboutWeek && <section className="notice" aria-label={t('Tuần của bản nháp', 'Draft week')}>
         <p>{t('Bản nháp đang dùng tuần cũ', 'Your draft is set to an earlier week')} · {weekLabel(draft.settings.week_start, lang)}</p>

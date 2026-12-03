@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import type { Client } from '../lib/api'
 import { ErrorBox, type T } from './ui'
 
@@ -10,7 +10,7 @@ type Rating = {
 }
 type Schema = {
   criteria: { key: string; title: string; question: string }[]
-  tradeoffs: { key: string; a: string; b: string }[]; tradeoff_labels: Record<string, string>
+  tradeoffs: { key: string; title: string; a: string; b: string }[]; tradeoff_labels: Record<string, string>
   adoption: string[]; vs_manual: Record<string, string>; no_baseline: string; problems: string[]
 }
 type Detail = { rating: Rating | null; facts: Record<string, string[]>; metrics: {
@@ -30,11 +30,77 @@ function Select({ label, name, choices, initial, t }: {
   </select></label>
 }
 
+const tradeoffValues = [-2, -1, 0, 1, 2]
+const englishTradeoffs = [
+  ['Fit more work or keep work in longer blocks?',
+    'Fit more tasks into the week, even if some are split into several sessions.',
+    'Keep each task in fewer sessions, even if that means dropping or shortening a few tasks.'],
+  ['Finish early or spread work across the week?',
+    'Finish early with time for setbacks, even if some days are busier.',
+    'Spread work across days and leave more time for rest, even if tasks finish closer to their deadlines.'],
+  ['Keep personal commitments or fit more work?',
+    'Keep sleep times, fixed events and task durations, even if a few tasks are left out.',
+    'Change some times or shorten some tasks so more work can fit.'],
+  ['Do important work first or avoid busy days?',
+    'Schedule important work first, even if some days are much busier.',
+    'Spread work across days, even if important work is scheduled later.'],
+  ['Keep work together or finish sooner?',
+    'Do each task with fewer interruptions, even if it finishes later.',
+    'Split tasks into shorter sessions so they finish sooner.'],
+]
+const englishPreferences = ['Strongly prefer A', 'Somewhat prefer A', 'Both are equal', 'Somewhat prefer B', 'Strongly prefer B']
+
+function TradeoffQuestion({ question, index, labels, initial, invalid, onChoose, t }: {
+  question: Schema['tradeoffs'][number]; index: number; labels: Schema['tradeoff_labels']; initial?: number
+  invalid: boolean; onChoose: () => void; t: T
+}) {
+  const [value, setValue] = useState(initial)
+  const id = useId()
+  const [title, optionA, optionB] = englishTradeoffs[index]
+  const preference = (position: number) => t(labels[position], englishPreferences[position + 2])
+  const choose = (control: HTMLInputElement | HTMLButtonElement, position: number) => {
+    if (control.form) control.form.dataset.dirty = 'true'
+    setValue(position)
+    onChoose()
+  }
+  return <fieldset className="compact form-stack tradeoff-question">
+    <legend id={`${id}-title`}>{t(question.title, title)}</legend>
+    <div className="tradeoff-options">
+      <p id={`${id}-a`}><b>A</b> {t(question.a, optionA)}</p>
+      <p id={`${id}-b`}><b>B</b> {t(question.b, optionB)}</p>
+    </div>
+    <input type="hidden" name={`trade:${question.key}`} value={value ?? ''} />
+    <div className={`tradeoff-scale${value === undefined ? ' unanswered' : ''}`}>
+      <input className="tradeoff-range" type="range" min={-2} max={2} step={1} value={value ?? 0}
+        data-tradeoff={question.key} aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-a ${id}-b${invalid ? ` ${id}-error` : ''}`}
+        aria-invalid={invalid || undefined}
+        aria-valuetext={value === undefined ? t('Chưa chọn', 'No preference selected yet') : preference(value)}
+        onChange={event => choose(event.currentTarget, event.currentTarget.valueAsNumber)}
+        onClick={event => {
+          if (value === undefined) choose(event.currentTarget, event.currentTarget.valueAsNumber)
+        }}
+        onKeyDown={event => {
+          if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault()
+            if (value === undefined) choose(event.currentTarget, event.currentTarget.valueAsNumber)
+          }
+        }} />
+      <div className="tradeoff-points">
+        {tradeoffValues.map(position => <button key={position} type="button" aria-label={preference(position)}
+          aria-pressed={value === position} onClick={event => choose(event.currentTarget, position)} />)}
+      </div>
+    </div>
+    {invalid && <p id={`${id}-error`} className="danger" role="alert">{t('Chọn một điểm trên thanh kéo.', 'Choose one point on the scale.')}</p>}
+  </fieldset>
+}
+
 export function RatingForm({ client, ratingKey, t }: { client: Client; ratingKey: string; t: T }) {
   const [info, setInfo] = useState<{ schema: Schema; details: Detail } | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [tradeoffError, setTradeoffError] = useState<string | null>(null)
   const path = `/ratings/${ratingKey}`
 
   useEffect(() => {
@@ -76,6 +142,13 @@ export function RatingForm({ client, ratingKey, t }: { client: Client; ratingKey
     event.preventDefault()
     const form = event.currentTarget
     const values = new FormData(form)
+    const missing = schema.tradeoffs.find(({ key }) => !values.get(`trade:${key}`))
+    if (missing) {
+      setTradeoffError(missing.key)
+      form.querySelector<HTMLInputElement>(`[data-tradeoff="${CSS.escape(missing.key)}"]`)?.focus()
+      return
+    }
+    setTradeoffError(null)
     const nullable = (key: string) => values.get(key) === 'na' || !values.has(key) ? null : Number(values.get(key))
     setBusy(true); setSaved(false); setError(null)
     try {
@@ -123,16 +196,12 @@ export function RatingForm({ client, ratingKey, t }: { client: Client; ratingKey
           choices={choices} initial={rating?.criteria[item.key]?.importance} t={t} />
       </div>
     </fieldset>)}
-    <h3>{t('Các lựa chọn đánh đổi', 'Trade-offs')}</h3>
-    {schema.tradeoffs.map(({ key, a, b }, index) => <fieldset className="compact form-stack" key={key}>
-      <legend>{t('Đánh đổi', 'Trade-off')} {index + 1}</legend>
-      <p>A · {t(a, ['Fit more work into the week', 'Finish earlier with spare time', 'Keep personal constraints', 'Prioritize important work', 'Keep sessions together'][index])}</p>
-      <p>B · {t(b, ['Keep work in fewer sessions', 'Spread work evenly across days', 'Fit more work by adjusting constraints', 'Balance daily workload', 'Finish earlier by splitting sessions'][index])}</p>
-      <Select label={t('Bạn ưu tiên bên nào?', 'Which side do you prefer?')} name={`trade:${key}`} t={t}
-        choices={[-2, -1, 0, 1, 2].map((value, index) => [value,
-          t(schema.tradeoff_labels[value], ['Strongly A', 'Somewhat A', 'Balanced', 'Somewhat B', 'Strongly B'][index])])}
-        initial={rating?.tradeoffs[key]} />
-    </fieldset>)}
+    <h3>{t('B. Nếu phải chọn, bạn thích cách nào hơn?', 'B. If you had to choose, which would you prefer?')}</h3>
+    {schema.tradeoffs.map((question, index) => <TradeoffQuestion key={`${ratingKey}:${question.key}`}
+      question={question} index={index} labels={schema.tradeoff_labels} initial={rating?.tradeoffs[question.key]}
+      invalid={tradeoffError === question.key} onChoose={() => {
+        if (tradeoffError === question.key) setTradeoffError(null)
+      }} t={t} />)}
     <h3>{t('Đánh giá chung', 'Overall rating')}</h3>
     <div className="form-grid">
       <Select label={t('Hài lòng chung', 'Overall satisfaction')} name="overall" choices={levels} initial={rating?.overall} t={t} />

@@ -11,13 +11,14 @@ from pydantic import BaseModel, Field
 
 from backend.state_codec import base_of, blocks_and_events, dump_state, load_planning_session, ui_code
 from conflict_resolver.ai.advisor import get_settings
-from conflict_resolver.models import Policy
+from conflict_resolver.manual_move import move_block, resize_reserve
+from conflict_resolver.models import Policy, WEEK
 from conflict_resolver.planning import PlanningSession, context_from_snapshot
 from conflict_resolver.presentation import describe_changes
 from conflict_resolver.schedule_view import build_full_schedule
 from schedule_preparation.ui_adapter import snapshot_to_raw
 from scheduling_algorithm.core_algorithm.history import build_history_record, number_history_record
-from user_portal.metrics import schedule_key
+from user_portal.metrics import compute_schedule_metrics, schedule_key
 
 from .auth import Session, planner
 from .draft import check_revision, export_file, load_draft, require_valid
@@ -52,15 +53,31 @@ class ApplyRequest(VersionedOperation):
     duration: int | None = Field(default=None, ge=1)
 
 
-def stored_plan(conn, user_id, plan_id):
-    row = conn.execute("SELECT * FROM web_plans WHERE user_id=? AND id=?", (user_id, plan_id)).fetchone()
+class MoveRequest(VersionedOperation):
+    kind: Literal["deadline", "fixed"]
+    ref_id: str = Field(min_length=1, max_length=100)
+    old_start: int = Field(ge=0, lt=WEEK, strict=True)
+    new_start: int = Field(ge=0, lt=WEEK, strict=True)
+
+
+class ReserveRequest(VersionedOperation):
+    kind: Literal["prep", "after", "break"]
+    ref_id: str = Field(min_length=1, max_length=100)
+    old_start: int = Field(ge=0, lt=WEEK, strict=True)
+    minutes: int = Field(ge=0, le=90, strict=True)
+
+
+def stored_plan(conn, user_id, plan_id, *, for_update=False):
+    lock = " FOR UPDATE" if for_update and getattr(conn, "is_mysql", False) else ""
+    row = conn.execute(f"SELECT * FROM web_plans WHERE user_id=? AND id=?{lock}", (user_id, plan_id)).fetchone()
     if row is None:
         raise not_found()
     return row, json.loads(row["state"])
 
 
-def require_current(conn, user_id, row):
-    revision = conn.execute("SELECT revision FROM web_drafts WHERE user_id=?", (user_id,)).fetchone()
+def require_current(conn, user_id, row, *, for_update=False):
+    lock = " FOR UPDATE" if for_update and getattr(conn, "is_mysql", False) else ""
+    revision = conn.execute(f"SELECT revision FROM web_drafts WHERE user_id=?{lock}", (user_id,)).fetchone()
     if row["draft_revision"] != (revision["revision"] if revision else 0):
         raise stale()
 
@@ -86,11 +103,61 @@ def save_operation(conn, user_id, operation_id, kind, request, result):
                  (user_id, str(operation_id), kind, encode({"request": request, "result": result})))
 
 
-def localized_events(week, entries, windows, state, lang):
+def plans_for_revision(conn, user_id, revision, *, latest_only=False):
+    limit = " LIMIT 1" if latest_only else ""
+    return conn.execute(
+        """SELECT p.* FROM web_plans p
+           LEFT JOIN web_active_plans a ON a.user_id=p.user_id AND a.plan_id=p.id
+           WHERE p.user_id=? AND p.draft_revision=?
+           ORDER BY (a.plan_id IS NOT NULL) DESC, p.rowid DESC""" + limit, (user_id, revision),
+    )
+
+
+def activate_plan(conn, user_id, operation_id, request, plan_id):
+    conn.execute(
+        """INSERT INTO web_active_plans(user_id, plan_id) VALUES (?,?)
+           ON CONFLICT(user_id) DO UPDATE SET plan_id=excluded.plan_id""", (user_id, plan_id),
+    )
+    save_operation(conn, user_id, operation_id, "plan", request, plan_id)
+
+
+def reuse_plan(conn, user_id, draft, data, request):
+    prior = cached_operation(conn, user_id, data.operation_id, "plan", request)
+    if prior:
+        row, state = stored_plan(conn, user_id, prior)
+        return prior, row["draft_revision"], state
+
+    check_revision(draft, data.expected_revision)
+    for row in plans_for_revision(conn, user_id, draft.revision):
+        state = json.loads(row["state"])
+        policy = state["context"]["policy"]
+        if (policy["max_earlier_minutes"], policy["max_later_minutes"]) != (data.earlier, data.later):
+            continue
+        # An unresolved run can be retried. A complete plan or an explicit user
+        # choice must retain the exact blocks, even if other conflicts remain.
+        result = state["result"]
+        complete = result["status"] == "FEASIBLE" and not result["unscheduled"]
+        if complete or state["applied"] or state.get("manual_adjusted"):
+            activate_plan(conn, user_id, data.operation_id, request, row["id"])
+            return row["id"], draft.revision, state
+    return None
+
+
+def localized_events(week, entries, windows, state, lang, *, allow_move=False):
     events = []
     for block, event in blocks_and_events(week, entries, windows, {**state, "lang": lang}):
         task_id = ui_code(block.ref_id, state.get("fixed_ui_ids", {}))
         event["extendedProps"] = {"task_id": task_id, "kind": block.kind}
+        if block.reserve_kind:
+            event["extendedProps"]["reserve_kind"] = block.reserve_kind
+            if allow_move:
+                event["extendedProps"]["planned_reserve"] = {
+                    "kind": block.reserve_kind, "ref_id": block.ref_id,
+                    "old_start": block.start if block.session_start is None else block.session_start,
+                }
+        if allow_move and block.kind in {"deadline", "fixed"}:
+            event["editable"] = True
+            event["extendedProps"]["planned_move"] = {"kind": block.kind, "ref_id": block.ref_id, "old_start": block.start}
         events.append(event)
     return events
 
@@ -122,14 +189,23 @@ def plan_view(plan_id, revision, state, lang, finalized=False):
         reports[task_id] = {"options": options, "ai_status": report.ai_status}
     key = schedule_key(state["context"], state["result"], state["week_start"])
     origin = datetime.combine(week, time.min)
+    metrics = compute_schedule_metrics(state["context"], state["result"], state["applied"])
+    finishes = {}
+    for chunk in result.chunks:
+        finishes[chunk.task_id] = max(finishes.get(chunk.task_id, 0), chunk.end)
     return {
         "id": plan_id, "draft_revision": revision, "version": context.schedule_version, "week_start": week,
         "status": result.status, "optimal": result.proven_optimal, "earlier": context.policy.max_earlier_minutes,
         "later": context.policy.max_later_minutes, "schedule_key": key if finalized else None,
-        "events": localized_events(week, entries, context.active_windows, state, lang),
+        "manual_adjusted": state.get("manual_adjusted", False),
+        "metrics": {name: metrics[name] for name in ("chunks_total", "tasks_fully_placed", "tasks_total",
+                                                      "max_day_minutes", "min_slack_min")},
+        "events": localized_events(week, entries, context.active_windows, state, lang, allow_move=True),
         "deadline_details": {
             task.id: {"deadline": (origin + timedelta(minutes=task.deadline)).isoformat(timespec="minutes"),
-                      "importance": task.importance, "mandatory": task.mandatory, "remaining_min": task.remaining_min}
+                      "importance": task.importance, "mandatory": task.mandatory, "remaining_min": task.remaining_min,
+                      "buffer_min": task.buffer_min,
+                      "slack_min": task.deadline - finishes[task.id] if task.id in finishes else None}
             for task in context.tasks
         },
         "unscheduled": [{"id": key, "name": names.get(key, key), "minutes": minutes}
@@ -151,10 +227,7 @@ def present(user_id, plan_id, revision, state, lang):
 def latest(lang: Language = "vi", current: Session = Depends(planner)):
     with database() as conn:
         draft = load_draft(conn, current.user.id)
-        row = conn.execute(
-            """SELECT * FROM web_plans WHERE user_id=? AND draft_revision=?
-               ORDER BY rowid DESC LIMIT 1""", (current.user.id, draft.revision)
-        ).fetchone()
+        row = plans_for_revision(conn, current.user.id, draft.revision, latest_only=True).fetchone()
     if row:
         return present(current.user.id, row["id"], row["draft_revision"], json.loads(row["state"]), lang)
     return None
@@ -164,13 +237,12 @@ def latest(lang: Language = "vi", current: Session = Depends(planner)):
 def create(data: CreatePlan, lang: Language = "vi", current: Session = Depends(planner)):
     user_id = current.user.id
     request = data.model_dump(mode="json")
-    with database() as conn:
-        prior = cached_operation(conn, user_id, data.operation_id, "plan", request)
-        if prior:
-            row, state = stored_plan(conn, user_id, prior)
-            return present(user_id, prior, row["draft_revision"], state, lang)
-        draft = load_draft(conn, user_id)
-    check_revision(draft, data.expected_revision)
+    with database(write=True) as conn:
+        draft = load_draft(conn, user_id, for_update=True)
+        existing = reuse_plan(conn, user_id, draft, data, request)
+    if existing is not None:
+        return present(user_id, *existing, lang)
+
     require_valid(draft.service.review())
     snapshot = draft.service.confirm()
     contents = snapshot.to_dict()
@@ -185,21 +257,20 @@ def create(data: CreatePlan, lang: Language = "vi", current: Session = Depends(p
         "fixed_colors": {ref: draft.colors[task] for ref, task in meta.fixed_ui_ids.items() if task in draft.colors},
         "applied": [],
     })
-    plan_id = str(uuid4())
-    mysql_sched_id = mysql_sync.sync_plan_created(user_id, state)
-    if mysql_sched_id is not None:
-        state["mysql_schedule_id"] = mysql_sched_id
     with database(write=True) as conn:
-        prior = cached_operation(conn, user_id, data.operation_id, "plan", request)
-        if prior:
-            plan_id = prior
-            _, state = stored_plan(conn, user_id, plan_id)
-        else:
-            check_revision(load_draft(conn, user_id), data.expected_revision)
+        current_draft = load_draft(conn, user_id, for_update=True)
+        # Another tab may have finished or applied a verified plan while CP-SAT ran.
+        existing = reuse_plan(conn, user_id, current_draft, data, request)
+        if existing is None:
+            plan_id = str(uuid4())
+            mysql_sched_id = mysql_sync.sync_plan_created(user_id, state)
+            if mysql_sched_id is not None:
+                state["mysql_schedule_id"] = mysql_sched_id
             conn.execute("INSERT INTO web_plans(id, user_id, draft_revision, state) VALUES (?,?,?,?)",
                          (plan_id, user_id, draft.revision, encode(state)))
-            save_operation(conn, user_id, data.operation_id, "plan", request, plan_id)
-    return present(user_id, plan_id, draft.revision, state, lang)
+            activate_plan(conn, user_id, data.operation_id, request, plan_id)
+            existing = plan_id, draft.revision, state
+    return present(user_id, *existing, lang)
 
 
 @router.get("/{plan_id}")
@@ -228,8 +299,8 @@ def analyze(plan_id: UUID, data: ConflictRequest, lang: Language = "vi", current
     report, scoped = engine.reports[data.task_id]
     # Keep analyses for other targets that completed while solving this target.
     with database(write=True) as conn:
-        current_row, current_state = stored_plan(conn, user_id, plan_id)
-        require_current(conn, user_id, current_row)
+        current_row, current_state = stored_plan(conn, user_id, plan_id, for_update=True)
+        require_current(conn, user_id, current_row, for_update=True)
         verify_version(current_state, data.expected_version)
         latest = load_planning_session(current_state)
         latest.reports[data.task_id] = (report, scoped)
@@ -268,7 +339,7 @@ def apply(plan_id: UUID, data: ApplyRequest, lang: Language = "vi", current: Ses
         "option_id": data.option_id, "duration_min": action.get("new_duration"), "action_payload": action,
         "schedule_version": engine.context.schedule_version,
     }
-    updated = dump_state(engine, result, {**base_of(state), "applied": [*state["applied"], applied]})
+    updated = dump_state(engine, result, {**base_of(state), "manual_adjusted": False, "applied": [*state["applied"], applied]})
     new_mysql_id = mysql_sync.sync_option_applied(
         user_id, state.get("mysql_schedule_id"), updated, data.task_id, data.option_id, action.get("new_duration")
     )
@@ -279,19 +350,58 @@ def apply(plan_id: UUID, data: ApplyRequest, lang: Language = "vi", current: Ses
         if prior:
             updated = prior
         else:
-            current_row, current_state = stored_plan(conn, user_id, plan_id)
-            require_current(conn, user_id, current_row)
+            current_row, current_state = stored_plan(conn, user_id, plan_id, for_update=True)
+            require_current(conn, user_id, current_row, for_update=True)
             verify_version(current_state, data.expected_version)
             conn.execute("UPDATE web_plans SET state=? WHERE id=?", (encode(updated), plan_id))
             save_operation(conn, user_id, data.operation_id, "apply", request, updated)
     return present(user_id, plan_id, row["draft_revision"], updated, lang)
 
 
+@router.post("/{plan_id}/move")
+def move(plan_id: UUID, data: MoveRequest, lang: Language = "vi", current: Session = Depends(planner)):
+    return adjust_plan(plan_id, data, lang, current, "move", move_block)
+
+
+@router.post("/{plan_id}/reserve")
+def reserve(plan_id: UUID, data: ReserveRequest, lang: Language = "vi", current: Session = Depends(planner)):
+    if data.kind != "prep" and data.minutes > 60:
+        raise WebError(422, "INVALID_INPUT", "Thời lượng tối đa là 60 phút.")
+    return adjust_plan(plan_id, data, lang, current, "reserve", resize_reserve)
+
+
+def adjust_plan(plan_id, data, lang, current, operation, update):
+    user_id, plan_id = current.user.id, str(plan_id)
+    request = {**data.model_dump(mode="json"), "plan_id": plan_id}
+    with database(write=True) as conn:
+        row, state = stored_plan(conn, user_id, plan_id, for_update=True)
+        prior = cached_operation(conn, user_id, data.operation_id, operation, request)
+        if prior is None:
+            require_current(conn, user_id, row, for_update=True)
+            verify_version(state, data.expected_version)
+            session = load_planning_session(state)
+            fields = data.model_dump(exclude={"expected_version", "operation_id"})
+            context, result = update(session.context, session.cached_plan, **fields)
+            if context is not session.context:
+                session.context = context
+                session.cached_plan = result
+                session.hint_chunks = result.chunks
+                session.reports.clear()
+                state = dump_state(session, result, {**base_of(state), "manual_adjusted": True})
+                mysql_sync.mirror_manual_move(conn, user_id, state)
+                conn.execute("UPDATE web_plans SET state=? WHERE id=?", (encode(state), plan_id))
+            save_operation(conn, user_id, data.operation_id, operation, request, state)
+        else:
+            state = prior
+    return present(user_id, plan_id, row["draft_revision"], state, lang)
+
+
 def history_record(state):
     return build_history_record(
         context=state["context"], result=state["result"], week_start=state["week_start"],
         selection={"source": "conflict_options" if state["applied"] else "initial_schedule",
-                   "applied_options": state["applied"]},
+                   "applied_options": state["applied"],
+                   **({"manual_adjusted": True} if state.get("manual_adjusted") else {})},
         input_snapshot=state["input_snapshot"],
     )
 

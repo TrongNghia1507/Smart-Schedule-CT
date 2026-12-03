@@ -3,8 +3,11 @@ import asyncio
 import pytest
 
 from conflict_resolver.ai.advisor import Settings
+from conflict_resolver.manual_move import move_block
 from conflict_resolver.models import (
+    Chunk,
     ConflictContext,
+    PlanResult,
     Task,
     FixedTask,
     Interval,
@@ -329,3 +332,25 @@ def test_apply_option3_removes_fixed_and_bumps_version():
     assert result.status == "FEASIBLE"
     assert session.context.schedule_version == 1
     assert [f.id for f in session.context.fixed_tasks] == ["meeting"]
+
+
+
+def test_manual_move_targets_only_one_session_of_a_split_task():
+    context = make_context(duration=90)
+    context.tasks[0].buffer_min = 10
+    original = PlanResult(status="FEASIBLE", solver_status="OPTIMAL", unscheduled={}, chunks=[
+        Chunk(task_id="task-1", start=480, end=525, buffer_end=535),
+        Chunk(task_id="task-1", start=540, end=585, buffer_end=595),
+    ])
+
+    with pytest.raises(ValueError, match="thời gian nghỉ"):
+        move_block(context, original, kind="deadline", ref_id="task-1", old_start=540, new_start=530)
+
+    new_context, result = move_block(context, original, kind="deadline", ref_id="task-1",
+                                     old_start=480, new_start=720)
+    assert new_context.schedule_version == 1
+    assert result.chunks == [
+        original.chunks[1],
+        Chunk(task_id="task-1", start=720, end=765, buffer_end=775),
+    ]
+    assert original.chunks[0].start == 480 and context.schedule_version == 0

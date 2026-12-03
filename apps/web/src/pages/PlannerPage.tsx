@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EventApi, EventDropArg } from '@fullcalendar/core'
 import { blockType, Calendar } from '../components/Calendar'
+import { minuteInWeek, PlannedTimeEditor, ReserveEditor } from '../components/PlannedTimeEditor'
 import { ErrorBox, Icon, Issues, Modal, type T } from '../components/ui'
-import { API, type Client, type Draft, type Lang, type Option, type Plan, type Preview } from '../lib/api'
+import { API, type Client, type Draft, type Lang, type Option, type Plan, type PlannedMove, type PlannedReserve,
+  type Preview, type ReserveKind } from '../lib/api'
 import { currentMonday, weekLabel } from '../lib/dates'
 import { TaskEditor, type ChangeDraft, type Edit } from './DraftPage'
 
@@ -69,12 +71,19 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const [target, setTarget] = useState('')
   const [earlier, setEarlier] = useState(0)
   const [later, setLater] = useState(0)
-  const [ratingInvite, setRatingInvite] = useState<string | null>(null)
+  const [savedRecordId, setSavedRecordId] = useState<string | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState<unknown>(null)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'schedule' | 'analyze' | 'other' | null>(null)
   const [refreshCount, refreshResources] = useState(0)
+  const [scheduleRun, setScheduleRun] = useState(0)
+  const [analysisRun, setAnalysisRun] = useState(0)
+  const calendarHeading = useRef<HTMLHeadingElement>(null)
+  const calendarStage = useRef<HTMLDivElement>(null)
+  const reportHeading = useRef<HTMLHeadingElement>(null)
   const pendingOperations = useRef(new Map<string, string>())
+  const working = useRef(false)
+  const busy = pending !== null
 
   useEffect(() => {
     let active = true
@@ -94,6 +103,25 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     return () => { active = false }
   }, [client, draft.revision, lang, refreshCount])
 
+  useEffect(() => {
+    if (!scheduleRun) return
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    calendarHeading.current?.focus({ preventScroll: true })
+    calendarHeading.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
+    const animation = reduce ? undefined : calendarStage.current?.animate?.(
+      [{ opacity: .25, translate: '0 8px' }, { opacity: 1, translate: '0 0' }],
+      { duration: 350, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+    )
+    return () => animation?.cancel()
+  }, [scheduleRun])
+
+  useEffect(() => {
+    if (!analysisRun) return
+    reportHeading.current?.focus({ preventScroll: true })
+    reportHeading.current?.scrollIntoView({ block: 'start',
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }, [analysisRun])
+
   const activePlan = plan?.draft_revision === draft.revision ? plan : null
   const visiblePlan = showPlan && !currentWeek ? activePlan : null
   const shownPreview = preview?.revision === draft.revision ? preview : null
@@ -103,11 +131,13 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const report = activePlan?.reports[targetId]
   const errors = draft.issues.some(issue => issue.severity === 'Error')
 
-  async function perform(action: () => Promise<void>) {
-    setBusy(true); setError(null); setStatus('')
+  async function perform(action: () => Promise<void>, operation: NonNullable<typeof pending> = 'other') {
+    if (working.current) return
+    working.current = true
+    setPending(operation); setError(null); setStatus('')
     try { await action() }
     catch (failure) { setError(failure) }
-    finally { setBusy(false) }
+    finally { working.current = false; setPending(null) }
   }
 
   async function sendOperation<T>(path: string, body: object) {
@@ -123,14 +153,22 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     void perform(async () => {
       const next = await sendOperation<Plan>(`/plans?lang=${lang}`, { expected_revision: draft.revision, earlier, later })
       setPlan(next); setShowPlan(true); setCurrentWeek(false)
-    })
+      setScheduleRun(value => value + 1)
+      if (next.id === activePlan?.id || next.applied.length || next.manual_adjusted) {
+        setStatus(t('Đã dùng lại lịch đã có với cùng điều kiện.', 'Kept the existing schedule for these settings.'))
+      }
+    }, 'schedule')
   }
 
   function analyze() {
     if (!activePlan || !targetId) return
-    void perform(async () => setPlan(await client.send<Plan>(`/plans/${activePlan.id}/conflicts?lang=${lang}`, {
-      expected_version: activePlan.version, task_id: targetId,
-    })))
+    void perform(async () => {
+      const result = await client.send<Plan>(`/plans/${activePlan.id}/conflicts?lang=${lang}`, {
+        expected_version: activePlan.version, task_id: targetId,
+      })
+      setPlan(result)
+      setAnalysisRun(value => value + 1)
+    }, 'analyze')
   }
 
   function apply(id: number, duration?: number) {
@@ -143,8 +181,29 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     })
   }
 
+  function movePlannedBlock(block: PlannedMove, start: number, revert?: () => void) {
+    if (working.current || !visiblePlan || !Number.isInteger(start)) { revert?.(); return }
+    void perform(async () => {
+      try {
+        const next = await sendOperation<Plan>(`/plans/${visiblePlan.id}/move?lang=${lang}`, {
+          ...block, new_start: start, expected_version: visiblePlan.version,
+        })
+        setPlan(next)
+        setSelected(null)
+        setStatus(t('Đã cập nhật giờ và số liệu lịch.', 'Time and schedule metrics updated.'))
+      } catch (failure) { revert?.(); throw failure }
+    })
+  }
+
   function move(event: EventDropArg) {
-    if (busy || !shownPreview) { event.revert(); return }
+    if (working.current) { event.revert(); return }
+    if (visiblePlan) {
+      const block = event.oldEvent.extendedProps.planned_move as PlannedMove | undefined
+      if (block) movePlannedBlock(block, minuteInWeek(event.event.startStr, week), event.revert)
+      else event.revert()
+      return
+    }
+    if (!shownPreview) { event.revert(); return }
     void perform(async () => {
       try {
         await change({ action: 'move', task_id: event.event.extendedProps.task_id,
@@ -154,29 +213,46 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   }
 
   function showEvent(event: EventApi) {
-    if (busy) return
+    if (working.current) return
     const task = draft.fixed_tasks.find(task => task.id === event.extendedProps.task_id)
     if (task && !visiblePlan && event.extendedProps.kind === 'fixed') {
       setEdit({ fixed: true, task })
     } else if (event.title && event.extendedProps.kind !== 'sleep') {
+      setError(null)
       setSelected(event)
     }
+  }
+
+  function saveReserve(minutes: number) {
+    if (!selectedReserveKind) return
+    void perform(async () => {
+      if (visiblePlan && selectedReserve) {
+        const next = await sendOperation<Plan>(`/plans/${visiblePlan.id}/reserve?lang=${lang}`,
+          { ...selectedReserve, expected_version: visiblePlan.version, minutes })
+        setPlan(next)
+      } else if (!visiblePlan && eventTask && selectedReserveKind !== 'break') {
+        const field = selectedReserveKind === 'prep' ? 'prep_min' : 'after_min'
+        await change({ action: 'task', fixed: true, task_id: eventTask.id, fields: { ...eventTask, [field]: minutes } })
+      }
+      setSelected(null)
+      setStatus(t('Đã cập nhật thời lượng khối đi kèm.', 'Reserved duration updated.'))
+    })
   }
 
   function savePlan() {
     if (!activePlan) return
     void perform(async () => {
-      const saved = await sendOperation<{ id: string; rating_prompt: boolean }>(
+      const saved = await sendOperation<{ id: string }>(
         `/plans/${activePlan.id}/history`, { expected_version: activePlan.version },
       )
-      setStatus(t('Đã lưu phiên bản vào lịch sử.', 'Version saved to history.'))
-      if (saved.rating_prompt) setRatingInvite(saved.id)
+      setSavedRecordId(saved.id)
     })
   }
 
   function refresh() {
     setError(null)
     setEdit(null)
+    setSelected(null)
     refreshResources(count => count + 1)
     reload()
   }
@@ -185,19 +261,34 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const deadline = selected && visiblePlan?.deadline_details[selected.extendedProps.task_id]
   const duration = selected?.start && selected.end ? (selected.end.getTime() - selected.start.getTime()) / 60000 : null
   const shownEvents = visiblePlan?.events ?? shownPreview?.events ?? []
-  const moveEvent = visiblePlan || busy || !shownPreview ? undefined : move
+  const moveEvent = visiblePlan || shownPreview ? move : undefined
+  const selectedMove = selected?.extendedProps.planned_move as PlannedMove | undefined
+  const selectedReserve = selected?.extendedProps.planned_reserve as PlannedReserve | undefined
+  const kind = selected?.extendedProps.kind
+  const selectedReserveKind = (selected?.extendedProps.reserve_kind ??
+    (kind === 'prep' || kind === 'after' ? kind : undefined)) as ReserveKind | undefined
+  const editReserve = selectedReserveKind && (visiblePlan ? selectedReserve : eventTask)
+  const linkedMinutes = (type: ReserveKind, before = false) => {
+    if (!selected) return 0
+    const linked = shownEvents.find(event =>
+      event.extendedProps?.task_id === selected.extendedProps.task_id &&
+      (event.extendedProps?.reserve_kind ?? event.extendedProps?.kind) === type &&
+      (before ? event.end === selected.startStr : event.start === selected.endStr))
+    return linked ? minuteInWeek(String(linked.end), week) - minuteInWeek(String(linked.start), week) : 0
+  }
   return <>
     <div className="page-heading calendar-heading"><div><h1>{t('Lịch tuần', 'Weekly calendar')}</h1>
       <p className="date-label"><Icon name="calendar" />{weekLabel(week, lang)}</p></div>
       <button onClick={toInput}><Icon name="list" />{t('Về nhập dữ liệu', 'Back to input')}</button>
     </div>
-    <ErrorBox error={error} t={t} reload={refresh} />
+    {!selected && <ErrorBox error={error} t={t} reload={refresh} />}
     {status && <p className="notice" role="status">{status}</p>}
     <div className="planner-layout">
       <section className="panel calendar-panel">
         <div className="section-head">
           <div className="panel-heading"><span className="panel-icon mint"><Icon name="calendar" /></span>
-            <h2>{visiblePlan ? t('Lịch đã xếp', 'Scheduled week') : t('Xem trước', 'Week preview')}</h2></div>
+            <h2 className="planner-destination" tabIndex={-1} ref={calendarHeading}>
+              {visiblePlan ? t('Lịch đã xếp', 'Scheduled week') : t('Xem trước', 'Week preview')}</h2></div>
           <div className="inline">
             {activePlan && !currentWeek && <button onClick={() => setShowPlan(value => !value)} disabled={busy}>
               {visiblePlan ? t('Xem bản nháp', 'Show draft') : t('Xem lịch đã xếp', 'Show schedule')}</button>}
@@ -210,23 +301,37 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
           'Viewing the current week. Changing the view leaves the planning week in place.')}</p>}
         {!currentWeek && week !== currentMonday() && <p className="muted">{t('Vạch giờ hiện tại chỉ hiện trong tuần có ngày hôm nay.',
           'The current-time marker appears in the week that contains today.')}</p>}
-        {visiblePlan || shownPreview ? <Calendar events={shownEvents} week={week} lang={lang} t={t} mode={calendarMode}
-          onEvent={showEvent} onDrop={moveEvent} /> :
-          <p role="status">{t('Đang tải lịch…', 'Loading calendar…')}</p>}
+        <div className="calendar-stage" ref={calendarStage} aria-busy={pending === 'schedule'}>
+          {visiblePlan || shownPreview ? <Calendar events={shownEvents} week={week} lang={lang} t={t} mode={calendarMode}
+            onEvent={showEvent} onDrop={moveEvent} /> :
+            <p role="status" className="loading-status">{t('Đang tải lịch…', 'Loading calendar…')}</p>}
+        </div>
         <div className="calendar-legend">
           <span><i className={visiblePlan ? 'swatch planned-fixed' : 'swatch fixed'} />{t('Việc cố định', 'Fixed tasks')}</span>
           {visiblePlan && <span><i className="swatch deadline" />{t('Việc có hạn chót', 'Deadline tasks')}</span>}
+          <span><i className="swatch reserve-prep" />{blockType('prep', t)}</span>
+          <span><i className="swatch reserve-after" />{blockType('after', t)}</span>
+          {visiblePlan && <span><i className="swatch reserve-break" />{blockType('break', t)}</span>}
           <span><i className="swatch sleep" />{t('Giờ ngủ', 'Sleep')} {!visiblePlan && <>{draft.settings.sleep.start}–{draft.settings.sleep.end}</>}</span>
           <span><i className="swatch current-time" />{t('Giờ hiện tại', 'Current time')}</span>
         </div>
-        <p className="muted">{visiblePlan ? t('Bấm vào khối để xem chi tiết. Màu việc có hạn chót đậm dần theo mức quan trọng 1–3.',
-          'Select a block for details. Deadline task color intensifies with importance from 1 to 3.') :
+        <p className="muted">{visiblePlan ? t('Kéo công việc để dời theo bước 5 phút. Bấm vào khối để chỉnh giờ, sửa công việc hoặc đổi thời lượng đi kèm.',
+          'Drag a task in 5-minute steps. Select a block to edit its time, task, or reserved duration.') :
           t('Bấm để sửa việc cố định hoặc kéo theo bước 10 phút. Nếu việc lặp lại, thay đổi áp dụng cho cả chuỗi.',
             'Select a fixed task to edit or drag it in 10-minute steps. A move changes the entire recurring series.')}</p>
       </section>
       <aside className="planner-aside">
         <section className="panel"><h2>{t('Tóm tắt lịch', 'Calendar summary')}</h2>
-          {visiblePlan ? <p>{shownEvents.filter(event => event.extendedProps?.kind === 'deadline').length} {t('khối deadline đã xếp', 'scheduled deadline blocks')}</p> :
+          {visiblePlan ? <dl className="calendar-metrics">
+            <dt>{t('Việc có hạn đã xếp đủ', 'Deadline tasks scheduled')}</dt>
+            <dd>{visiblePlan.metrics.tasks_fully_placed}/{visiblePlan.metrics.tasks_total}</dd>
+            <dt>{t('Số lần làm việc', 'Work sessions')}</dt><dd>{visiblePlan.metrics.chunks_total}</dd>
+            <dt>{t('Việc có hạn · ngày bận nhất', 'Deadline work on busiest day')}</dt>
+            <dd>{t(`${visiblePlan.metrics.max_day_minutes} phút`, `${visiblePlan.metrics.max_day_minutes} min`)}</dd>
+            <dt>{t('Dự phòng trước hạn ít nhất', 'Minimum time before deadline')}</dt>
+            <dd>{visiblePlan.metrics.min_slack_min == null ? '—' :
+              t(`${visiblePlan.metrics.min_slack_min} phút`, `${visiblePlan.metrics.min_slack_min} min`)}</dd>
+          </dl> :
             <><p>{draft.fixed_tasks.length} {t('việc cố định', 'fixed tasks')}</p>
               {shownPreview && <p className="muted">{shownEvents.filter(event => event.extendedProps?.kind === 'fixed').length} {t('khối', 'blocks')}
                 {' · '}{shownEvents.filter(event => event.display === 'background').length} {t('dải ngủ mặc định', 'default sleep bands')}</p>}</>}
@@ -240,7 +345,8 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
             <label>{t('Có thể ngủ muộn hơn (phút)', 'Can stay up later (minutes)')}
               <input type="number" min="0" max="60" required value={later} onChange={event => setLater(+event.target.value)} /></label>
             <button className="primary" disabled={busy || errors || !draft.deadline_tasks.length}>
-              {busy ? t('Đang xử lý…', 'Working…') : t('Chạy xếp lịch', 'Run scheduler')}</button>
+              {pending === 'schedule' ? <span role="status" className="loading-status">{t('Đang xếp lịch…', 'Scheduling…')}</span>
+                : t('Chạy xếp lịch', 'Run scheduler')}</button>
           </form>
           {Boolean(shownPreview) && !visiblePlan && <p className="muted">{t('Thời gian rảnh', 'Free time')} · {shownPreview?.free_minutes}′</p>}
           {!draft.deadline_tasks.length && <p className="muted">{t('Thêm ít nhất một việc có hạn chót để chạy xếp lịch.',
@@ -252,13 +358,16 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
         {activePlan && <section className="panel form-stack">
           <div className="panel-heading"><span className={activePlan.unscheduled.length ? 'panel-icon amber' : 'panel-icon mint'}><Icon name="check" /></span>
             <h2>{t('Kết quả', 'Result')}</h2></div>
-          <p className="muted">{activePlan.optimal ? t('Solver đã chứng minh lịch tối ưu.', 'Solver proved optimality.') :
-            t('Lịch tốt nhất tìm được trong thời gian chạy.', 'Best schedule found within the time limit.')}</p>
+          <p className="muted">{activePlan.manual_adjusted ? t('Lịch đã được chỉnh tay.', 'Manually adjusted schedule.') :
+            activePlan.optimal ? t('Solver đã chứng minh lịch tối ưu.', 'Solver proved optimality.') :
+              t('Lịch tốt nhất tìm được trong thời gian chạy.', 'Best schedule found within the time limit.')}</p>
           {activePlan.unscheduled.length ? <>
-            <label>{t('Việc chưa xếp', 'Unscheduled task')}<select value={targetId} onChange={event => setTarget(event.target.value)}>
+            <label>{t('Việc chưa xếp', 'Unscheduled task')}<select value={targetId} disabled={busy} onChange={event => setTarget(event.target.value)}>
               {activePlan.unscheduled.map(task => <option key={task.id} value={task.id}>{task.name} ({task.minutes}′)</option>)}
             </select></label>
-            <button onClick={analyze} disabled={busy}>{t('Phân tích 3 phương án', 'Analyze 3 options')}</button>
+            <button onClick={analyze} disabled={busy}>
+              {pending === 'analyze' ? <span role="status" className="loading-status">{t('Đang phân tích…', 'Analyzing…')}</span>
+                : t('Phân tích 3 phương án', 'Analyze 3 options')}</button>
           </> : <p>{t('Đã xếp đủ các việc còn giữ.', 'All retained tasks were scheduled.')}</p>}
           {activePlan.applied.length > 0 && <details><summary>{t('Phương án đã áp dụng', 'Applied options')} ({activePlan.applied.length})</summary>
             <ul className="simple-list">{activePlan.applied.map((value, index) => <li key={index}>
@@ -271,10 +380,11 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
         </section>}
       </aside>
     </div>
-    {report && activePlan && <section className="panel form-stack">
-      <div className="section-head"><h2>{t('Phương án xử lý xung đột', 'Conflict options')}</h2>
+    {report && activePlan && <section key={`${activePlan.id}:${activePlan.version}:${targetId}:${analysisRun}`} className="panel form-stack conflict-report">
+      <div className="section-head"><h2 className="planner-destination" tabIndex={-1} ref={reportHeading}>
+        {t('Phương án xử lý xung đột', 'Conflict options')}</h2>
         <span className="muted">AI · {report.ai_status}</span></div>
-      {report.options.map(option => <ConflictOption key={`${activePlan.id}:${activePlan.version}:${targetId}:${option.id}`}
+      {report.options.map(option => <ConflictOption key={option.id}
         option={option} week={activePlan.week_start} lang={lang} t={t} busy={busy} apply={apply} />)}
     </section>}
     {expanded && !edit && !selected && <Modal title={weekLabel(week, lang)} onClose={() => setExpanded(false)} busy={busy} t={t} wide>
@@ -282,24 +392,37 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
       <Calendar events={shownEvents} week={week} lang={lang} t={t} mode={calendarMode} expanded onEvent={showEvent} onDrop={moveEvent} />
     </Modal>}
     {edit && <TaskEditor edit={edit} draft={draft} change={change} close={() => setEdit(null)} reload={refresh} t={t} />}
-    {selected && <Modal title={selected.title} onClose={() => setSelected(null)} t={t}>
+    {selected && <Modal title={selectedReserveKind ? `${blockType(selectedReserveKind, t)} · ${eventTask?.name ?? selected.title}` : selected.title}
+      onClose={() => { setSelected(null); setError(null) }} busy={busy} editor t={t}>
+      <ErrorBox error={error} t={t} reload={refresh} />
       <dl className="details-list">
-        <dt>{t('Loại', 'Type')}</dt><dd>{blockType(selected.extendedProps.kind === 'reserve' && !selected.extendedProps.task_id ? 'rest' : selected.extendedProps.kind, t)}</dd>
+        <dt>{t('Loại', 'Type')}</dt><dd>{blockType(selectedReserveKind ?? kind, t)}</dd>
         <dt>{t('Giờ', 'Time')}</dt><dd>{selected.startStr.slice(0, 16).replace('T', ' ')} → {selected.endStr.slice(0, 16).replace('T', ' ')}</dd>
         {duration != null && <><dt>{t('Thời lượng khối', 'Block duration')}</dt><dd>{duration}′</dd></>}
-        {deadline && <><dt>{t('Hạn chót', 'Deadline')}</dt><dd>{deadline.deadline.replace('T', ' ')}</dd>
+        {!selectedReserveKind && deadline && <><dt>{t('Hạn chót', 'Deadline')}</dt><dd>{deadline.deadline.replace('T', ' ')}</dd>
           <dt>{t('Mức quan trọng', 'Importance')}</dt><dd>{deadline.importance}/3</dd>
           <dt>{t('Bắt buộc', 'Required')}</dt><dd>{deadline.mandatory ? t('Có', 'Yes') : t('Không', 'No')}</dd>
-          <dt>{t('Tổng thời lượng', 'Total duration')}</dt><dd>{deadline.remaining_min}′</dd></>}
-        {eventTask?.start && <><dt>{t('Thời gian chuẩn bị', 'Preparation time')}</dt><dd>{eventTask.prep_min}′</dd>
-          <dt>{t('Thời gian dự trù', 'Travel time')}</dt><dd>{eventTask.after_min}′</dd></>}
+          <dt>{t('Tổng thời lượng', 'Total duration')}</dt><dd>{deadline.remaining_min}′</dd>
+          {deadline.slack_min !== null && <><dt>{t('Còn trước hạn', 'Time before deadline')}</dt><dd>{deadline.slack_min}′</dd></>}</>}
+        {selectedMove?.kind === 'fixed' && <><dt>{t('Thời gian chuẩn bị', 'Preparation time')}</dt><dd>{linkedMinutes('prep', true)}′</dd>
+          <dt>{t('Thời gian dự trù', 'Travel time')}</dt><dd>{linkedMinutes('after')}′</dd></>}
       </dl>
+      {editReserve && selectedReserveKind && duration != null && <ReserveEditor kind={selectedReserveKind} duration={duration}
+        planned={Boolean(visiblePlan)} busy={busy} save={saveReserve} t={t} />}
+      {visiblePlan && selectedMove && duration != null && <PlannedTimeEditor block={selectedMove} initialStart={selected.startStr} duration={duration}
+        week={week} buffer={linkedMinutes('break')} busy={busy} save={start => movePlannedBlock(selectedMove, start)} t={t} />}
+      {eventTask && (kind === 'fixed' || kind === 'deadline') && <div className="inline end">
+        <button type="button" disabled={busy} onClick={() => {
+          setSelected(null)
+          setEdit({ fixed: kind === 'fixed', task: eventTask, fromPlan: Boolean(visiblePlan) })
+        }}>{t('Sửa công việc', 'Edit task')}</button>
+      </div>}
     </Modal>}
-    {ratingInvite && <Modal title={t('Đánh giá lịch vừa lưu', 'Rate your saved schedule')} onClose={() => setRatingInvite(null)} t={t}>
-      <p>{t('Lịch đã được lưu. Bạn có muốn đánh giá lịch này không?', 'Your schedule was saved. Would you like to rate it?')}</p>
+    {savedRecordId && <Modal title={t('Đã lưu lịch', 'Schedule saved')} onClose={() => setSavedRecordId(null)} t={t}>
+      <p>{t('Bạn có thể xem lại lịch vừa lưu trong mục Lịch sử.', 'You can find your saved schedule in History.')}</p>
       <div className="inline end">
-        <button onClick={() => setRatingInvite(null)}>{t('Để sau', 'Later')}</button>
-        <button className="primary" onClick={() => toRating(ratingInvite)}>{t('Đánh giá lịch', 'Rate schedule')}</button>
+        <button onClick={() => setSavedRecordId(null)}>{t('Bỏ qua', 'Skip')}</button>
+        <button className="primary" onClick={() => toRating(savedRecordId)}>{t('Đánh giá đồ án', 'Rate project')}</button>
       </div>
     </Modal>}
   </>

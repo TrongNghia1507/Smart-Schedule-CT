@@ -1,24 +1,21 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ErrorBox, type T } from '../components/ui'
 import { API, type Client, type Lang } from '../lib/api'
-import { dateInWeek, vietnamDay } from '../lib/dates'
+import { currentMonday, dateInWeek, vietnamDay, weekLabel } from '../lib/dates'
 
 type UserRow = { id: number; username: string; full_name: string; user_group: string | null; email: string | null
   created_at: string; last_login_at: string | null; login_count: number; ratings: number }
 type RatingRow = { id: number; username: string; user_group: string | null; week_start: string; created_at: string; updated_at: string
   overall: number; nps: number | null; adoption: string; problems: string[]; comment_good: string; comment_improve: string }
-type Criterion = { key: string; title: string; short: string; n: number; satisfaction: number | null; importance: number | null
-  std: number; low_share: number | null; priority_gap: number | null }
+type Criterion = { key: string; short: string; n: number; satisfaction: number | null; importance: number | null
+  low_count: number; priority_gap: number | null }
 type Overview = {
   kpi: Record<string, number | null>; users: UserRow[]; ratings: RatingRow[]
-  criteria: Criterion[]; tradeoffs: { key: string; a: string; b: string; mean: number | null; toward_a: number; balanced: number; toward_b: number }[]
-  problems: Record<string, number>; adoption: Record<string, number>; overall_distribution: Record<string, number>
-  metric_means: Record<string, number | null>; finalized: { at: string }[]
+  criteria: Criterion[]; overall_distribution: Record<string, number>
+  logins: { at: string; user_id: number }[]
 }
 type Tab = 'overview' | 'ratings' | 'users' | 'settings'
 const scoreValues = [1, 2, 3, 4, 5]
-const percent = (score?: number | null) => score == null ? '—' : `${Math.round(100 * score)}%`
-const criterionNames = ['Coverage', 'Priority', 'Timeliness', 'Continuity', 'Balance', 'Constraints', 'Feasibility']
 
 function Bars({ values, label, empty }: { values: Record<string, number>; label: string; empty: string }) {
   const maximum = Math.max(1, ...Object.values(values))
@@ -30,140 +27,144 @@ function Bars({ values, label, empty }: { values: Record<string, number>; label:
   </section>
 }
 
-function CriterionMatrix({ criteria, t }: { criteria: Criterion[]; t: T }) {
-  const points = new Map<string, { left: number; top: number; names: string[]; values: string }>()
-  for (const [index, item] of criteria.entries()) {
-    if (item.importance == null || item.satisfaction == null) continue
-    const values = `${item.importance} / ${item.satisfaction}`
-    const point = points.get(values) ?? {
-      left: (item.importance - 0.5) * 20, top: (5.5 - item.satisfaction) * 20, names: [], values,
-    }
-    point.names.push(t(item.short, criterionNames[index]))
-    points.set(values, point)
-  }
-  return <section className="panel"><h2>{t('Ma trận mức quan trọng – mức hài lòng', 'Importance–satisfaction matrix')}</h2>
-    {!points.size ? <p className="empty">{t('Chưa có dữ liệu.', 'No data yet.')}</p> : <>
-      <div className="matrix">
-        <span>{t('Hài lòng', 'Satisfaction')}</span>
-        <div className="matrix-y" aria-hidden="true">{[...scoreValues].reverse().map(value => <span key={value}>{value}</span>)}</div>
-        <div className="matrix-plot">
-          {[...points.values()].map(point => <span key={point.values} className="matrix-point" tabIndex={0}
-            style={{ left: `${point.left}%`, top: `${point.top}%` }}
-            aria-label={`${point.names.join(', ')} · ${t('Quan trọng / Hài lòng', 'Importance / Satisfaction')} ${point.values}`}>
-            <span aria-hidden="true">{point.names.join(', ')} · {point.values}</span>
-          </span>)}
+function SatisfactionChart({ data, score, lang, t }: { data: Overview['overall_distribution']; score: number | null; lang: Lang; t: T }) {
+  const groups = [
+    { label: t('Hài lòng (4–5)', 'Satisfied (4–5)'), count: (data[4] ?? 0) + (data[5] ?? 0), color: 'var(--mint-ink)' },
+    { label: t('Trung lập (3)', 'Neutral (3)'), count: data[3] ?? 0, color: 'var(--muted)' },
+    { label: t('Chưa hài lòng (1–2)', 'Dissatisfied (1–2)'), count: (data[1] ?? 0) + (data[2] ?? 0), color: 'var(--amber-ink)' },
+  ]
+  const total = groups.reduce((sum, group) => sum + group.count, 0)
+  const satisfiedEnd = total ? 100 * groups[0].count / total : 0
+  const neutralEnd = total ? 100 * (groups[0].count + groups[1].count) / total : 0
+  const ring = `conic-gradient(${groups[0].color} 0% ${satisfiedEnd}%, ${groups[1].color} ${satisfiedEnd}% ${neutralEnd}%, ${groups[2].color} ${neutralEnd}% 100%)`
+  return <section className="panel" aria-labelledby="admin-satisfaction-title">
+    <h3 id="admin-satisfaction-title">{t('Mức độ hài lòng', 'Satisfaction')}</h3>
+    {total === 0 ? <p className="empty">{t('Chưa có đánh giá.', 'No ratings yet.')}</p> : <>
+      <div className="satisfaction-chart">
+        <div className="satisfaction-ring" style={{ background: ring }} aria-hidden="true">
+          <div><strong>{total}</strong><small>{t('phản hồi', 'ratings')}</small></div>
         </div>
-        <div className="matrix-x" aria-hidden="true">{scoreValues.map(value => <span key={value}>{value}</span>)}</div>
-        <span className="matrix-x-label">{t('Mức quan trọng', 'Importance')}</span>
+        <ul className="satisfaction-legend">
+          {groups.map(group => <li key={group.label}>
+            <i style={{ background: group.color }} aria-hidden="true" /><span>{group.label}</span><strong>{group.count}</strong>
+          </li>)}
+        </ul>
       </div>
-      <p className="muted">{t('Ưu tiên các tiêu chí ở góc dưới bên phải, nơi tầm quan trọng cao và mức hài lòng thấp.',
-        'Prioritize criteria in the lower-right quadrant, where importance is high and satisfaction is low.')}</p>
+      {score !== null && <p className="muted overview-note">
+        {t('Điểm trung bình', 'Average score')} <strong>{formatScore(score, lang)}/5</strong>
+      </p>}
     </>}
   </section>
 }
 
-function ActivityTrend({ data, t }: { data: Overview; t: T }) {
+function WeeklySignIns({ logins, lang, t }: { logins: Overview['logins']; lang: Lang; t: T }) {
+  const monday = currentMonday()
   const today = vietnamDay(new Date())
-  const days = Array.from({ length: 30 }, (_, index) => dateInWeek(today, index - 29))
-  const count = (timestamps: string[]) => {
-    const totals = new Map(days.map(day => [day, 0]))
-    for (const timestamp of timestamps) {
-      const day = vietnamDay(new Date(timestamp))
-      const total = totals.get(day)
-      if (total !== undefined) totals.set(day, total + 1)
-    }
-    return [...totals.values()]
+  const days = Array.from({ length: 7 }, (_, index) => dateInWeek(monday, index))
+  const usersByDay = new Map(days.map(day => [day, new Set<number>()]))
+  for (const row of logins) {
+    const time = new Date(row.at)
+    if (!Number.isNaN(time.getTime())) usersByDay.get(vietnamDay(time))?.add(row.user_id)
   }
-  const series = [
-    { label: t('Đăng ký mới', 'New registrations'), values: count(data.users.map(user => user.created_at)), color: 'var(--accent)' },
-    { label: t('Lịch đã chốt', 'Finalized schedules'), values: count(data.finalized.map(row => row.at)), color: 'var(--mint-ink)' },
-    { label: t('Đánh giá', 'Ratings'), values: count(data.ratings.map(row => row.created_at)), color: 'var(--amber-ink)' },
-  ]
-  const step = Math.max(1, Math.ceil(Math.max(...series.flatMap(item => item.values)) / 4))
-  const x = (index: number) => 35 + index * 25
-  const y = (value: number) => 145 - value / step * 32
-  const labelDay = (day: string) => `${day.slice(8)}/${day.slice(5, 7)}`
-  return <section className="panel"><h2>{t('Xu hướng 30 ngày gần nhất', 'Last 30 days')}</h2>
-    <div className="inline chart-legend">{series.map(item => <span key={item.label}>
-      <i className="swatch" style={{ background: item.color }} />{item.label}
-    </span>)}</div>
-    <div className="table-wrap"><svg className="trend-chart" viewBox="0 0 788 176" aria-hidden="true">
-      {[0, 1, 2, 3, 4].map(tick => <g key={tick} className="chart-tick">
-        <text x="27" y={y(step * tick) + 4} textAnchor="end">{step * tick}</text>
-        <line x1={x(0)} x2={x(29)} y1={y(step * tick)} y2={y(step * tick)} />
-      </g>)}
-      {series.map((item, index) => <polyline key={item.label} points={item.values.map((value, day) => `${x(day)},${y(value)}`).join(' ')}
-        fill="none" stroke={item.color} strokeWidth="2" strokeDasharray={['', '7 4', '2 3'][index]} />)}
-      {[0, 7, 14, 21, 29].map(day => <text className="chart-tick" key={day} x={x(day)} y="166" textAnchor="middle">{labelDay(days[day])}</text>)}
-    </svg></div>
-    <details><summary>{t('Số liệu theo ngày', 'Daily counts')}</summary>
-      <div className="table-wrap"><table><thead><tr><th>{t('Ngày', 'Date')}</th>
-        {series.map(item => <th key={item.label}>{item.label}</th>)}</tr></thead>
-        <tbody>{days.map((day, index) => <tr key={day}><th scope="row">{labelDay(day)}</th>
-          {series.map(item => <td key={item.label}>{item.values[index]}</td>)}</tr>)}</tbody>
-      </table></div>
-    </details>
+  const values = days.map(day => day <= today ? (usersByDay.get(day)?.size ?? 0) : null)
+  const maximum = Math.max(1, ...values.map(value => value ?? 0))
+  const labels = lang === 'vi' ? ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+  return <section className="panel" aria-labelledby="admin-weekly-signins-title">
+    <div>
+      <h3 id="admin-weekly-signins-title">{t('Người đăng nhập trong tuần', 'Weekly sign-ins')}</h3>
+      <p className="muted overview-note">{weekLabel(monday, lang)} · {t('Mỗi tài khoản tính một lần mỗi ngày.', 'Each account counts once per day.')}</p>
+    </div>
+    <ol className="weekly-signins" aria-label={t('Số người đăng nhập từng ngày', 'Signed-in users by day')}>
+      {days.map((day, index) => <li key={day}>
+        <div className="weekly-bar" aria-hidden="true">
+          <strong>{values[index] ?? '—'}</strong>
+          <i style={{ height: `${100 * (values[index] ?? 0) / maximum}%` }} />
+        </div>
+        <time dateTime={day}>{labels[index]}</time>
+        <span className="sr-only">{values[index] === null ? t('Chưa đến ngày này', 'Future day') :
+          t(`${values[index]} người đăng nhập`, `${values[index]} signed-in users`)}</span>
+      </li>)}
+    </ol>
   </section>
 }
 
-function OverviewPanels({ data, t }: { data: Overview; t: T }) {
-  const metrics: [string, unknown][] = [
-    [t('Người dùng', 'Users'), data.kpi.users_total], [t('Hoạt động 7 ngày', 'Active in 7 days'), data.kpi.users_active_7d],
-    [t('Đăng nhập 30 ngày', 'Sign-ins in 30 days'), data.kpi.logins_30d], [t('Lịch đã chốt', 'Finalized schedules'), data.kpi.finalized_total],
-    [t('Đánh giá', 'Ratings'), data.kpi.ratings_total], [t('Hài lòng chung', 'Overall satisfaction'), data.kpi.overall_mean],
-    [t('Người đã đánh giá', 'People who rated'), data.kpi.raters],
-    [t('Độ lệch chuẩn hài lòng chung', 'Overall satisfaction standard deviation'), data.kpi.overall_std],
-    [t('Tỷ lệ phản hồi', 'Response rate'), percent(data.kpi.response_rate)], ['NPS', data.kpi.nps],
-    [t('Người dùng mới 7 ngày', 'New users in 7 days'), data.kpi.users_new_7d],
-    [t('Lịch chốt đã xếp đủ', 'Complete finalized schedules'), data.kpi.finalized_complete],
-    [t('Lịch chốt có xử lý xung đột', 'Finalized with conflict options'), data.kpi.finalized_with_conflict],
-    [t('Tỷ lệ chấp nhận lịch', 'Schedule acceptance'), percent(data.kpi.accept_rate)],
-    [t('Việc xếp đủ', 'Task coverage'), percent(data.metric_means.coverage_task_ratio)],
-    [t('Đạt ưu tiên', 'Priority coverage'), percent(data.metric_means.priority_weighted_ratio)],
-    [t('Phiên trung bình (phút)', 'Average session (minutes)'), data.metric_means.avg_chunk_min],
-    [t('Ngày nặng nhất (phút)', 'Busiest day (minutes)'), data.metric_means.max_day_minutes],
-    [t('Mức lấp đầy giờ rảnh', 'Free time utilization'), percent(data.metric_means.utilization_ratio)],
+const criterionWording: Record<string, { label: [string, string]; action: [string, string] }> = {
+  coverage: { label: ['Xếp đủ việc', 'Fit all work'], action: ['Xem việc còn thiếu và số phút chưa xếp.', 'Check which tasks and minutes are still missing.'] },
+  priority: { label: ['Ưu tiên việc quan trọng', 'Prioritize important work'], action: ['Xem việc quan trọng nào bị bỏ hoặc xếp muộn.', 'Check whether important work was omitted or scheduled late.'] },
+  timeliness: { label: ['Chừa thời gian trước hạn', 'Leave time before deadlines'], action: ['Xem việc nào xếp sát hạn và thử chừa thêm thời gian.', 'Check which tasks finish close to their deadline and try allowing more time.'] },
+  continuity: { label: ['Làm việc liền mạch', 'Keep work in longer blocks'], action: ['Xem số việc bị chia nhỏ và độ dài từng lần làm.', 'Review split tasks and the length of each work session.'] },
+  balance: { label: ['Chia việc đều và có thời gian nghỉ', 'Balance work and rest'], action: ['Kiểm tra tải từng ngày và khoảng nghỉ.', 'Check daily workloads and breaks.'] },
+  constraints: { label: ['Giữ giờ giấc và lịch cố định', 'Keep personal commitments'], action: ['Xem giờ nào bị đổi, lịch nào bị bỏ và việc nào bị rút ngắn.', 'Review changed hours, removed events and shortened tasks.'] },
+  realism: { label: ['Có thể làm theo lịch', 'Can follow the schedule'], action: ['Đọc lý do người dùng cần chỉnh lịch hoặc không định dùng.', 'Read why users say they need to edit or skip the schedule.'] },
+}
+
+function formatScore(value: number, lang: Lang) {
+  return value.toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB', { maximumFractionDigits: 2 })
+}
+
+function FeedbackSignals({ criteria, lang, t }: { criteria: Criterion[]; lang: Lang; t: T }) {
+  const rated = criteria.filter((item): item is Criterion & { satisfaction: number } => item.satisfaction !== null && item.n > 0)
+  const strengths = rated.filter(item => item.satisfaction >= 4 && item.low_count === 0)
+    .sort((a, b) => b.satisfaction - a.satisfaction || (b.importance ?? 0) - (a.importance ?? 0)).slice(0, 2)
+  const priorities = rated.filter(item => item.satisfaction < 4 || item.low_count > 0)
+    .sort((a, b) => (b.priority_gap ?? 0) - (a.priority_gap ?? 0) || a.satisfaction - b.satisfaction).slice(0, 2)
+  const groups = [
+    { title: t('Đang làm tốt', 'Working well'), items: strengths, showAction: false,
+      empty: t('Chưa có tiêu chí nào được chấm tốt rõ ràng.', 'No clear strengths in the ratings yet.') },
+    { title: t('Cần cải thiện', 'Needs improvement'), items: priorities, showAction: true,
+      empty: t('Chưa thấy điểm cần ưu tiên từ các đánh giá đã gửi.', 'No improvement priorities in the submitted ratings yet.') },
   ]
-  const empty = t('Chưa có dữ liệu.', 'No data yet.')
-  const priorities = data.criteria.map((item, index) => ({ ...item, label: t(item.short, criterionNames[index]) }))
-    .filter(item => item.priority_gap != null).sort((a, b) => b.priority_gap! - a.priority_gap!).slice(0, 2)
-  return <>
-    <div className="metric-grid">{metrics.map(([label, value]) => <div key={label}>
-      <strong>{value == null ? '—' : String(value)}</strong><span>{label}</span>
-    </div>)}</div>
-    <div className="admin-criteria"><section className="panel">
-      <h2>{t('Hài lòng theo tiêu chí', 'Satisfaction by criterion')}</h2>
-      <div className="table-wrap"><table><thead><tr>{[
-        t('Tiêu chí', 'Criterion'), t('Số đánh giá', 'Count'), t('Hài lòng', 'Satisfaction'), t('Quan trọng', 'Importance'),
-        t('Độ lệch chuẩn', 'Standard deviation'), t('Tỷ lệ điểm thấp (≤2)', 'Low score share (≤2)'), t('Khoảng cách ưu tiên', 'Priority gap'),
-      ].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>
-        {data.criteria.map((item, index) => <tr key={item.key}>
-          <th scope="row">{t(item.short, criterionNames[index])}</th>
-          <td>{item.n}</td><td>{item.satisfaction ?? '—'}</td><td>{item.importance ?? '—'}</td>
-          <td>{item.std}</td><td>{percent(item.low_share)}</td><td>{item.priority_gap ?? '—'}</td>
-        </tr>)}
-      </tbody></table></div>
-      <p className="muted">{t('Khoảng cách ưu tiên là trung bình của mức quan trọng × (5 − mức hài lòng).',
-        'The priority gap is the mean of importance × (5 − satisfaction).')}</p>
-      {priorities.length > 0 && <div className="notice"><strong>{t('Tiêu chí cần ưu tiên cải thiện', 'Improvement priorities')}</strong>
-        <ol className="simple-list">{priorities.map(item => <li key={item.key}>{item.label} · {item.priority_gap}</li>)}</ol>
-      </div>}
-    </section><CriterionMatrix criteria={data.criteria} t={t} /></div>
-    <div className="multi-panel">
-      <Bars values={data.overall_distribution} label={t('Phân bố điểm hài lòng', 'Satisfaction distribution')} empty={empty} />
-      <Bars values={data.adoption} label={t('Cách sử dụng lịch', 'Schedule adoption')} empty={empty} />
-      <Bars values={data.problems} label={t('Vấn đề được ghi nhận', 'Reported issues')} empty={empty} />
+  return <section className="overview-block" aria-labelledby="admin-improvements-title">
+    <h2 id="admin-improvements-title">{t('Định hướng cải thiện', 'Improvement priorities')}</h2>
+    <div className="overview-columns">
+      {groups.map(group => <section key={group.title} className={`panel ${group.showAction ? 'feedback-improve' : 'feedback-positive'}`}>
+        <h3>{group.title}</h3>
+        {group.items.length === 0 ? <p className="muted">{rated.length ? group.empty : t('Chưa có đánh giá theo tiêu chí.', 'No criterion ratings yet.')}</p> :
+          <ul className="feedback-signals">{group.items.map(item => {
+            const wording = criterionWording[item.key]
+            const evidence = [
+              `${formatScore(item.satisfaction, lang)}/5 ${t('hài lòng', 'satisfaction')}`,
+              group.showAction && item.importance !== null ? `${formatScore(item.importance, lang)}/5 ${t('quan trọng', 'importance')}` : null,
+              t(`${item.n} phản hồi`, `${item.n} ratings`),
+            ].filter(Boolean).join(' · ')
+            return <li key={item.key}>
+              <strong>{wording ? t(...wording.label) : item.short}</strong>
+              <p className="muted overview-note">{evidence}</p>
+              {group.showAction && item.low_count > 0 && <p className="muted overview-note">
+                {t(`${item.low_count}/${item.n} phản hồi chấm 1–2 điểm`, `${item.low_count}/${item.n} ratings scored 1–2`)}
+              </p>}
+              {group.showAction && wording && <p className="overview-action">{t(...wording.action)}</p>}
+            </li>
+          })}</ul>}
+      </section>)}
     </div>
-    <section className="panel">
-      <h2>{t('Phân bố lựa chọn đánh đổi', 'Trade-off preferences')}</h2>
-      <div className="table-wrap"><table><thead><tr><th>A</th><th>B</th><th>{t('Nghiêng A', 'Prefer A')}</th>
-        <th>{t('Cân bằng', 'Balanced')}</th><th>{t('Nghiêng B', 'Prefer B')}</th>
-        <th>{t('Xu hướng (−2 = A, +2 = B)', 'Mean (−2 = A, +2 = B)')}</th></tr></thead><tbody>
-        {data.tradeoffs.map(row => <tr key={row.key}><td>{row.a}</td><td>{row.b}</td>
-          <td>{row.toward_a}</td><td>{row.balanced}</td><td>{row.toward_b}</td><td>{row.mean ?? '—'}</td></tr>)}
-      </tbody></table></div>
+  </section>
+}
+
+function OverviewPanels({ data, lang, t }: { data: Overview; lang: Lang; t: T }) {
+  const kpi = data.kpi
+  const stats = [
+    { label: t('Lịch đã chốt xếp đủ việc', 'Complete finalized schedules'),
+      value: kpi.finalized_total ? `${kpi.finalized_complete}/${kpi.finalized_total}` : '—',
+      description: t('Xếp đủ các việc còn giữ sau khi xử lý xung đột.', 'All tasks kept after conflict resolution were scheduled.') },
+    { label: t('Phản hồi chọn dùng ngay hoặc chỉnh nhẹ', 'Would use as is or with minor edits'),
+      value: kpi.ratings_total ? `${kpi.accepted_ratings}/${kpi.ratings_total}` : '—',
+      description: t('Tính trên các phản hồi đã gửi.', 'Based on submitted ratings.') },
+  ]
+  return <>
+    <section className="overview-block" aria-labelledby="admin-current-title">
+      <h2 id="admin-current-title">{t('Đánh giá lịch hiện tại', 'Current schedule quality')}</h2>
+      <div className="overview-columns">
+        {stats.map(stat => <section className="overview-stat" key={stat.label}>
+          <strong>{stat.value}</strong><div><h3>{stat.label}</h3><p className="muted overview-note">{stat.description}</p></div>
+        </section>)}
+      </div>
+      <div className="overview-columns">
+        <SatisfactionChart data={data.overall_distribution} score={kpi.overall_mean} lang={lang} t={t} />
+        <WeeklySignIns logins={data.logins} lang={lang} t={t} />
+      </div>
     </section>
-    <ActivityTrend data={data} t={t} />
+    <FeedbackSignals criteria={data.criteria} lang={lang} t={t} />
   </>
 }
 
@@ -246,7 +247,7 @@ export function AdminPage({ client, onChanged, lang, t }: { client: Client; onCh
     <ErrorBox error={error} t={t} />
     {tab === 'settings' ? <PasswordForm client={client} t={t} onChanged={onChanged} /> :
       !data && !error ? <p role="status">{t('Đang tải báo cáo…', 'Loading report…')}</p> : null}
-    {data && tab === 'overview' && <OverviewPanels data={data} t={t} />}
+    {data && tab === 'overview' && <OverviewPanels data={data} lang={lang} t={t} />}
     {data && tab === 'ratings' && <section className="panel">
       <div className="section-head"><h2>{t('Đánh giá chi tiết', 'Rating details')}</h2>
         <a className="button" href={`${API}/admin/ratings.csv?${query}`}>{t('Tải CSV', 'Download CSV')}</a></div>

@@ -17,8 +17,8 @@ from backend.db import db_transaction
 from backend import feedback_service
 from backend.history_service import insert_history
 from backend.mysql_task_repo import MySQLTaskRepository
-from backend.state_codec import block_insert_rows, blocks_and_events
-from conflict_resolver.models import ConflictContext, ConflictReport, PlanResult
+from backend.state_codec import block_insert_rows, blocks_and_events, load_planning_session
+from conflict_resolver.models import ConflictContext, ConflictReport
 from conflict_resolver.presentation import describe_changes
 from conflict_resolver.schedule_view import build_full_schedule
 from schedule_input.domain.models import ScheduleInput
@@ -72,8 +72,8 @@ def _insert_schedule_and_blocks(
     creation_source: str = "cp_sat",
     applied_option_id: int | None = None,
 ) -> int:
-    context = ConflictContext.model_validate(state["context"])
-    result = PlanResult.model_validate(state["result"])
+    session = load_planning_session(state)
+    context, result = session.context, session.cached_plan
     week_start = date.fromisoformat(state["week_start"])
 
     by_id = {t.id: t for t in context.tasks}
@@ -220,6 +220,15 @@ def sync_option_applied(
     except Exception:
         logger.exception("Không đồng bộ được option_applied cho user_id=%s", user_id)
         return prev_schedule_id
+
+
+def mirror_manual_move(conn, user_id: int, state: dict) -> None:
+    """Persist the adjusted blocks in the same MySQL transaction as the web plan."""
+    if getattr(conn, "is_mysql", False):
+        with conn.cursor() as cur:
+            state["mysql_schedule_id"] = _insert_schedule_and_blocks(
+                cur, user_id=user_id, state=state, parent_id=state.get("mysql_schedule_id"),
+            )
 
 
 def sync_history_saved(user_id: int, state: dict, record: dict) -> None:

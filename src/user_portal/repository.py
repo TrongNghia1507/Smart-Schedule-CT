@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from statistics import mean, pstdev
 
 from .db import connect, utc_now
-from .rating_schema import CRITERIA, TRADEOFFS
+from .rating_schema import ADOPTION_OPTIONS, CRITERIA, TRADEOFFS
 
 
 def record_finalized(user_id, key, week_start, complete, used_conflict, path=None, *, conn=None) -> None:
@@ -94,6 +94,7 @@ def overview(path=None) -> dict:
         imp = [r["criteria"].get(item["key"], {}).get("importance") for r in ratings]
         sat_values = [s for s in sat if s is not None]
         imp_values = [i for i in imp if i is not None]
+        low_count = sum(1 for s in sat_values if s <= 2)
         weighted_pairs = [(s, i) for s, i in zip(sat, imp) if s is not None and i is not None]
         criteria_stats.append({
             "key": item["key"], "title": item["title"], "short": item["short"],
@@ -101,7 +102,8 @@ def overview(path=None) -> dict:
             "satisfaction": round(mean(sat_values), 2) if sat_values else None,
             "importance": round(mean(imp_values), 2) if imp_values else None,
             "std": round(pstdev(sat_values), 2) if len(sat_values) > 1 else 0.0,
-            "low_share": round(sum(1 for s in sat_values if s <= 2) / len(sat_values), 3) if sat_values else None,
+            "low_count": low_count,
+            "low_share": round(low_count / len(sat_values), 3) if sat_values else None,
             # Khoảng cách ưu tiên: quan trọng cao mà hài lòng thấp thì số này lớn.
             "priority_gap": round(mean([i * (5 - s) for s, i in weighted_pairs]), 2) if weighted_pairs else None,
         })
@@ -129,6 +131,8 @@ def overview(path=None) -> dict:
         if rating["adoption"]:
             adoption[rating["adoption"]] += 1
 
+    accepted_ratings = sum(adoption.get(option, 0) for option in ADOPTION_OPTIONS[:2])
+
     def metric_avg(name, keep=lambda v: v is not None):
         values = [r["metrics"].get(name) for r in ratings]
         values = [v for v in values if keep(v)]
@@ -150,9 +154,8 @@ def overview(path=None) -> dict:
             "overall_mean": round(mean(overall), 2) if overall else None,
             "overall_std": round(pstdev(overall), 2) if len(overall) > 1 else 0.0,
             "nps": _nps([r["nps"] for r in ratings]),
-            "accept_rate": round(sum(1 for r in ratings if r["adoption"] in
-                                     ("Dùng nguyên như vậy", "Dùng sau khi chỉnh nhỏ (1–2 chỗ)")) / len(ratings), 3)
-            if ratings else None,
+            "accepted_ratings": accepted_ratings,
+            "accept_rate": round(accepted_ratings / len(ratings), 3) if ratings else None,
         },
         "criteria": criteria_stats,
         "tradeoffs": tradeoff_stats,
