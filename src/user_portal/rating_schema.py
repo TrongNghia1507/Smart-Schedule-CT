@@ -45,23 +45,29 @@ CRITERIA = [
 
 # Mỗi cặp đối đầu là một điểm đánh đổi (trade-off) giữa hai trục Pareto.
 TRADEOFFS = [
-    dict(key="coverage_vs_continuity",
-         a="Xếp được nhiều việc hơn, dù mỗi việc bị chia thành nhiều phiên nhỏ",
-         b="Mỗi việc làm liền mạch, dù có thể phải bỏ hoặc giảm bớt một vài việc"),
-    dict(key="timeliness_vs_balance",
-         a="Xong sớm, dư địa lớn, dù một số ngày bị dồn nặng",
-         b="Tải đều mỗi ngày và nhiều thời gian nghỉ, dù sát hạn hơn"),
-    dict(key="constraints_vs_coverage",
-         a="Giữ nguyên giờ ngủ, sự kiện cố định và thời lượng, dù phải bỏ bớt việc",
-         b="Chấp nhận nới giờ hoặc cắt giảm để xếp được nhiều việc hơn"),
-    dict(key="priority_vs_balance",
-         a="Việc quan trọng luôn được xếp trước, dù khối lượng dồn không đều",
-         b="Phân bổ đều khối lượng, dù việc quan trọng có thể xếp muộn hơn"),
-    dict(key="continuity_vs_timeliness",
-         a="Làm liền mạch ít phiên, dù hoàn thành muộn hơn",
-         b="Chia nhỏ thành nhiều phiên để hoàn thành sớm hơn"),
+    dict(key="coverage_vs_continuity", title="Xếp được nhiều việc hay làm liền mạch?",
+         a="Xếp được nhiều việc hơn, dù phải chia một số việc thành nhiều lần làm.",
+         b="Làm từng việc ít ngắt quãng hơn, dù có thể phải bỏ hoặc rút ngắn vài việc."),
+    dict(key="timeliness_vs_balance", title="Xong sớm hay chia đều việc trong tuần?",
+         a="Xong sớm để còn thời gian nếu có phát sinh, dù có ngày phải làm nhiều hơn.",
+         b="Chia đều việc giữa các ngày để có thêm thời gian nghỉ, dù một số việc sẽ xong sát hạn hơn."),
+    dict(key="constraints_vs_coverage", title="Giữ lịch cá nhân hay xếp thêm việc?",
+         a="Giữ giờ ngủ, lịch hẹn và thời lượng từng việc, dù có thể phải để lại vài việc.",
+         b="Chấp nhận đổi giờ hoặc rút ngắn một số việc để xếp được nhiều việc hơn."),
+    dict(key="priority_vs_balance", title="Làm việc quan trọng trước hay tránh ngày quá bận?",
+         a="Xếp việc quan trọng trước, dù có ngày sẽ bận hơn hẳn.",
+         b="Chia việc đều giữa các ngày, dù việc quan trọng có thể được xếp muộn hơn."),
+    dict(key="continuity_vs_timeliness", title="Làm liền mạch hay hoàn thành sớm?",
+         a="Làm từng việc ít ngắt quãng hơn, dù có thể xong muộn hơn.",
+         b="Chia việc thành nhiều đoạn nhỏ để xong sớm hơn."),
 ]
-TRADEOFF_LABELS = {-2: "Hẳn A", -1: "Hơi nghiêng A", 0: "Cân bằng", 1: "Hơi nghiêng B", 2: "Hẳn B"}
+TRADEOFF_LABELS = {
+    -2: "Rất nghiêng về A",
+    -1: "Hơi nghiêng về A",
+    0: "Hai cách ngang nhau",
+    1: "Hơi nghiêng về B",
+    2: "Rất nghiêng về B",
+}
 
 ADOPTION_OPTIONS = [
     "Dùng nguyên như vậy",
