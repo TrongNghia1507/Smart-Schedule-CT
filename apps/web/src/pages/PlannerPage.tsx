@@ -70,7 +70,7 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const [target, setTarget] = useState('')
   const [earlier, setEarlier] = useState(0)
   const [later, setLater] = useState(0)
-  const [ratingInvite, setRatingInvite] = useState<string | null>(null)
+  const [savedRecordId, setSavedRecordId] = useState<string | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -195,11 +195,10 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   function savePlan() {
     if (!activePlan) return
     void perform(async () => {
-      const saved = await sendOperation<{ id: string; rating_prompt: boolean }>(
+      const saved = await sendOperation<{ id: string }>(
         `/plans/${activePlan.id}/history`, { expected_version: activePlan.version },
       )
-      setStatus(t('Đã lưu phiên bản vào lịch sử.', 'Version saved to history.'))
-      if (saved.rating_prompt) setRatingInvite(saved.id)
+      setSavedRecordId(saved.id)
     })
   }
 
@@ -341,11 +340,11 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
       {visiblePlan && selectedMove && duration != null && <PlannedTimeEditor block={selectedMove} initialStart={selected.startStr} duration={duration}
         week={week} buffer={deadline?.buffer_min} busy={busy} save={start => movePlannedBlock(selectedMove, start)} t={t} />}
     </Modal>}
-    {ratingInvite && <Modal title={t('Đánh giá lịch vừa lưu', 'Rate your saved schedule')} onClose={() => setRatingInvite(null)} t={t}>
-      <p>{t('Lịch đã được lưu. Bạn có muốn đánh giá lịch này không?', 'Your schedule was saved. Would you like to rate it?')}</p>
+    {savedRecordId && <Modal title={t('Đã lưu lịch', 'Schedule saved')} onClose={() => setSavedRecordId(null)} t={t}>
+      <p>{t('Bạn có thể xem lại lịch vừa lưu trong mục Lịch sử.', 'You can find your saved schedule in History.')}</p>
       <div className="inline end">
-        <button onClick={() => setRatingInvite(null)}>{t('Để sau', 'Later')}</button>
-        <button className="primary" onClick={() => toRating(ratingInvite)}>{t('Đánh giá lịch', 'Rate schedule')}</button>
+        <button onClick={() => setSavedRecordId(null)}>{t('Bỏ qua', 'Skip')}</button>
+        <button className="primary" onClick={() => toRating(savedRecordId)}>{t('Đánh giá đồ án', 'Rate project')}</button>
       </div>
     </Modal>}
   </>
