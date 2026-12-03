@@ -210,7 +210,7 @@ function App() {
         'Password changed. Sign in again.')}</div>}
       <AuthPage key={String(adminRoute)} admin={adminRoute} t={t}
         onSession={value => { setAuthNotice(false); setSession(value) }} />
-    </> : <main className="workspace">
+    </> : <main className="workspace route-enter" key={page}>
       <ErrorBox error={error} t={t} reload={reload} />
       {askAboutWeek && <section className="notice" aria-label={t('Tuần của bản nháp', 'Draft week')}>
         <p>{t('Bản nháp đang dùng tuần cũ', 'Your draft is set to an earlier week')} · {weekLabel(draft.settings.week_start, lang)}</p>

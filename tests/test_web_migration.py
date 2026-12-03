@@ -326,3 +326,79 @@ def test_legacy_draft_and_color_import(tmp_path):
         manual = client.post(API + "/history/old-schedule/rating", headers={"X-CSRF-Token": login.json()["csrf"]})
         assert manual.status_code == 200, manual.text
         assert client.get(f"{API}/ratings/{manual.json()['schedule_key']}").status_code == 200
+
+
+def test_move_planned_blocks_preserves_duration_metrics_and_history():
+    with TestClient(app) as client:
+        headers = register(client, "manual_calendar")
+        original_draft = client.get(API + "/draft").json()
+        week = (date.fromisoformat(original_draft["settings"]["week_start"]) + timedelta(days=7)).isoformat()
+        draft = change(client, headers, original_draft["revision"], action="settings",
+                       week_start=week, sleep_start="23:00", sleep_end="07:00")
+        assert draft.status_code == 200, draft.text
+        draft = change(client, headers, draft.json()["revision"], action="task", fixed=True, fields={
+            "name": "Buổi học", "one_off_date": week, "start": "11:00", "end": "12:00",
+            "prep_min": 10, "after_min": 15,
+        })
+        assert draft.status_code == 200, draft.text
+        draft = change(client, headers, draft.json()["revision"], action="task", fixed=False, fields={
+            "name": "Bài tập", "deadline": week + "T17:00", "remaining_min": 60,
+            "chunk_min": 60, "chunk_max": 60, "buffer_min": 10, "mandatory": "Có",
+        })
+        assert draft.status_code == 200, draft.text
+        response = client.post(API + "/plans", headers=headers, json={
+            "expected_revision": draft.json()["revision"], "operation_id": str(uuid4()),
+        })
+        assert response.status_code == 201, response.text
+        plan = response.json()
+        base = API + "/plans/" + plan["id"]
+        deadline = next(e for e in plan["events"] if e["extendedProps"]["kind"] == "deadline")
+        selector = deadline["extendedProps"]["planned_move"]
+        assert deadline["editable"]
+        for rejected_start in (360, 650, 990):
+            invalid = client.post(base + "/move", headers=headers, json={
+                **selector, "expected_version": plan["version"], "operation_id": str(uuid4()),
+                "new_start": rejected_start,
+            })
+            assert invalid.status_code == 422, invalid.text
+        assert client.get(base).json()["version"] == plan["version"]
+
+        new_start = 540 if selector["old_start"] != 540 else 570
+        request = {**selector, "expected_version": plan["version"], "operation_id": str(uuid4()), "new_start": new_start}
+        move = client.post(base + "/move", headers=headers, json=request)
+        assert move.status_code == 200, move.text
+        moved = move.json()
+        assert moved["version"] == plan["version"] + 1 and moved["manual_adjusted"]
+        assert not moved["optimal"] and moved["metrics"]["chunks_total"] == plan["metrics"]["chunks_total"]
+        assert moved["metrics"]["min_slack_min"] == 17 * 60 - new_start - 60
+        replacement = next(e for e in moved["events"] if e["extendedProps"]["kind"] == "deadline")
+        assert replacement["extendedProps"]["planned_move"]["old_start"] == new_start
+        assert replacement["end"].endswith(("10:00:00" if new_start == 540 else "10:30:00"))
+        assert any(e["start"] == replacement["end"] and not e["editable"]
+                   for e in moved["events"] if e["extendedProps"]["kind"] == "reserve")
+        assert client.post(base + "/move", headers=headers, json=request).json()["version"] == moved["version"]
+        stale = client.post(base + "/move", headers=headers, json={**request, "operation_id": str(uuid4())})
+        assert stale.status_code == 409 and stale.json()["code"] == "STALE_VERSION"
+
+        fixed = next(e for e in moved["events"] if e["extendedProps"]["kind"] == "fixed")
+        fixed_selector = fixed["extendedProps"]["planned_move"]
+        overlap = client.post(base + "/move", headers=headers, json={
+            **fixed_selector, "expected_version": moved["version"], "new_start": new_start + 65,
+            "operation_id": str(uuid4()),
+        })
+        assert overlap.status_code == 422
+        moved_fixed = client.post(base + "/move", headers=headers, json={
+            **fixed_selector, "expected_version": moved["version"], "new_start": 780,
+            "operation_id": str(uuid4()),
+        })
+        assert moved_fixed.status_code == 200, moved_fixed.text
+        updated = client.get(base).json()
+        assert updated["version"] == moved["version"] + 1
+        assert {e["start"][-8:] for e in updated["events"] if e["extendedProps"]["kind"] == "reserve"} >= {"12:50:00", "14:00:00"}
+        assert client.get(API + "/draft").json()["fixed_tasks"][0]["start"] == "11:00"
+        saved = client.post(base + "/history", headers=headers, json={
+            "expected_version": updated["version"], "operation_id": str(uuid4()),
+        })
+        assert saved.status_code == 201, saved.text
+        assert saved.json()["selection"]["manual_adjusted"] is True
+        assert saved.json()["result"]["chunks"][0]["start"] == new_start

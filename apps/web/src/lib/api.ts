@@ -17,11 +17,14 @@ export type Option = {
   id: number; available: boolean; reason: string | null; descriptions: string[]; warnings: string[]
   minimum: number | null; maximum: number | null; explanation: string | null; unplaced: Unplaced[]; events: EventInput[]
 }
+export type PlannedMove = { kind: 'deadline' | 'fixed'; ref_id: string; old_start: number }
 export type Plan = {
   id: string; draft_revision: number; week_start: string; version: number; optimal: boolean
   earlier: number; later: number; schedule_key: string | null; status: string; events: EventInput[]
+  manual_adjusted: boolean
+  metrics: { chunks_total: number; tasks_fully_placed: number; tasks_total: number; max_day_minutes: number; min_slack_min: number | null }
   unscheduled: (Unplaced & { id: string })[]
-  deadline_details: Record<string, { deadline: string; importance: number; mandatory: boolean; remaining_min: number }>
+  deadline_details: Record<string, { deadline: string; importance: number; mandatory: boolean; remaining_min: number; buffer_min: number; slack_min: number | null }>
   reports: Record<string, { ai_status: string; options: Option[] }>
   applied: { option_id: number; target_task_name: string; duration_min: number | null }[]
 }

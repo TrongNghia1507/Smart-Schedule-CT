@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import FullCalendar from '@fullcalendar/react'
 import interactionPlugin from '@fullcalendar/interaction'
 import timeGridPlugin from '@fullcalendar/timegrid'
@@ -12,6 +12,7 @@ import type { T } from './ui'
 const plugins = [timeGridPlugin, interactionPlugin]
 const locales = [vi, enGb]
 const compactWidth = '(max-width: 680px)'
+const reservedKinds = new Set(['prep', 'after', 'reserve'])
 const calendarWeekdays = { vi: ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'], en: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] }
 const vnClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -65,7 +66,14 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
     media.addEventListener('change', change)
     return () => media.removeEventListener('change', change)
   }, [])
-  const visibleEvents = view === 'week' ? events : events.filter(event => {
+  const canDrag = Boolean(onDrop)
+  const calendarEvents = useMemo(() => events.map(event => {
+    if (reservedKinds.has(event.extendedProps?.kind)) {
+      return { ...event, display: 'background', editable: false, interactive: false }
+    }
+    return !canDrag && event.editable ? { ...event, editable: false } : event
+  }), [events, canDrag])
+  const visibleEvents = view === 'week' ? calendarEvents : calendarEvents.filter(event => {
     if (typeof event.start !== 'string') return false
     return event.start.slice(0, 10) <= day && (typeof event.end !== 'string' || event.end.slice(0, 10) >= day)
   })
@@ -84,17 +92,18 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
         </button>)}
       </div>}
     </div>
-    <div className={view === 'day' ? 'calendar-scroll calendar-day' : 'calendar-scroll'} role="region" tabIndex={0}
+    <div key={`${view}:${date}`} className={view === 'day' ? 'calendar-scroll calendar-day' : 'calendar-scroll'} role="region" tabIndex={0}
       aria-label={view === 'day' ? t('Lịch từng ngày', 'Daily calendar') : t('Lịch tuần', 'Weekly calendar')}>
-    <FullCalendar key={`${view}:${date}`}
+    <FullCalendar
       plugins={plugins} initialView={view === 'day' ? 'timeGridDay' : 'timeGridWeek'} initialDate={date}
       locales={locales} locale={lang === 'vi' ? 'vi' : 'en-gb'} timeZone="Asia/Ho_Chi_Minh"
       now={() => vnClock.format(new Date()).replace(' ', 'T')} nowIndicator={!compact}
       firstDay={1} headerToolbar={false} allDaySlot={false} scrollTime={initialScroll(visibleEvents, mode === 'now' && date !== today && view === 'day' ? undefined : mode)}
-      scrollTimeReset={false} height={expanded ? 'calc(100dvh - 12rem)' : compact ? 380 : 650} snapDuration="00:10:00"
-      eventLongPressDelay={250} eventMinHeight={8}
-      events={onDrop ? events : events.map(event => event.editable ? { ...event, editable: false } : event)}
-      editable={Boolean(onDrop)} eventDurationEditable={false}
+      scrollTimeReset={false} height={expanded ? 'calc(100dvh - 12rem)' : compact ? 380 : 650}
+      snapDuration={mode === 'plan' ? '00:05:00' : '00:10:00'} slotEventOverlap={false}
+      dragRevertDuration={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180}
+      eventLongPressDelay={250} eventMinHeight={0}
+      events={calendarEvents} editable={canDrag} eventDurationEditable={false}
       eventDrop={event => { if (onDrop) onDrop(event); else event.revert() }}
       eventClick={event => onEvent?.(event.event)} eventInteractive={Boolean(onEvent)}
       displayEventEnd dayHeaderContent={({ date }) => {
@@ -110,18 +119,18 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
       eventClassNames={({ event }) => {
         const kind = event.extendedProps.kind
         const minutes = event.start && event.end ? (event.end.getTime() - event.start.getTime()) / 60000 : 60
-        return [...(kind ? [`${kind}-band`] : []), ...(minutes <= 45 ? ['compact-event'] : []),
-          ...(minutes < 25 ? ['micro-event'] : [])]
+        return [...(kind ? [`${kind}-band`] : []), ...(minutes < 55 ? ['compact-event'] : []),
+          ...(minutes < 35 ? ['micro-event'] : [])]
       }}
       eventDidMount={({ el, event, timeText }) => {
         if (event.title) el.title = [event.title, timeText].filter(Boolean).join(' · ')
       }}
       eventContent={event => {
         const kind = event.event.extendedProps.kind
-        const prefix = kind === 'prep' ? t('Chuẩn bị', 'Prep') : kind === 'after' ? t('Di chuyển', 'Travel') : ''
+        if (kind === 'sleep' || reservedKinds.has(kind)) return null
         return <div className="event-label">
           {event.timeText && <small>{event.timeText}</small>}
-          <strong>{prefix && `${prefix} · `}{event.event.title}</strong>
+          <strong>{event.event.title}</strong>
         </div>
       }}
     />

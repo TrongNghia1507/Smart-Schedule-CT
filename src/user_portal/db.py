@@ -171,6 +171,9 @@ class MySQLCompatConnection:
             cur.execute(translated)
         return MySQLCompatCursor(cur)
 
+    def cursor(self):
+        return self._conn.cursor()
+
     def executescript(self, _script: str):
         # Đã khởi tạo đầy đủ bảng MySQL trong init_schema()
         return _NoopCursor()
