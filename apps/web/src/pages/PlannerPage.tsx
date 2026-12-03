@@ -127,6 +127,9 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     void perform(async () => {
       const next = await sendOperation<Plan>(`/plans?lang=${lang}`, { expected_revision: draft.revision, earlier, later })
       setPlan(next); setShowPlan(true); setCurrentWeek(false)
+      if (next.id === activePlan?.id || next.applied.length || next.manual_adjusted) {
+        setStatus(t('Đã dùng lại lịch đã có với cùng điều kiện.', 'Kept the existing schedule for these settings.'))
+      }
     })
   }
 

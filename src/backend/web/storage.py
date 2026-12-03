@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS web_plans(
     state TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS web_plans_user ON web_plans(user_id);
+CREATE TABLE IF NOT EXISTS web_active_plans(
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    plan_id TEXT NOT NULL REFERENCES web_plans(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS web_history(
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
