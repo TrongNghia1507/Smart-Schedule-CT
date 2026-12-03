@@ -144,10 +144,16 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
         const kind = event.extendedProps.kind
         const minutes = event.start && event.end ? (event.end.getTime() - event.start.getTime()) / 60000 : 60
         return [...(kind ? [`${kind}-band`] : []), ...(minutes < 55 ? ['compact-event'] : []),
-          ...(minutes < 35 ? ['micro-event'] : [])]
+          ...(minutes < 35 ? ['micro-event'] : []), ...(event.textColor === '#ffffff' ? ['event-light-text'] : [])]
       }}
-      eventDidMount={({ el, event, timeText }) => {
+      eventDidMount={({ el, event, isMirror, timeText }) => {
         if (event.title) el.title = [event.title, timeText].filter(Boolean).join(' · ')
+        const kind = event.extendedProps.kind
+        if (!isMirror && event.start && (kind === 'fixed' || kind === 'deadline')) {
+          const startMinutes = event.start.getUTCHours() * 60 + event.start.getUTCMinutes()
+          el.style.setProperty('--event-arrival', `${Math.floor(startMinutes / 30) * 5}ms`)
+          el.classList.add('glass-timed-event')
+        }
       }}
       eventContent={event => {
         const kind = event.event.extendedProps.kind
