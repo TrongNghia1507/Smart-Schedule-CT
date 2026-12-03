@@ -62,6 +62,7 @@ const iconPaths = {
   files: <><path d="M9 3h6l4 4v13a1 1 0 0 1-1 1H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M15 3v5h4M10 12h6M10 16h6" /></>,
   check: <><circle cx="12" cy="12" r="8.5" /><path d="m8.5 12 2 2 5-5" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  sidebar: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M9 5v14M5.8 9h.4M5.8 12h.4" /></>,
 } as const
 
 export function Icon({ name }: { name: keyof typeof iconPaths }) {

@@ -73,10 +73,16 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const [savedRecordId, setSavedRecordId] = useState<string | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState<unknown>(null)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'schedule' | 'analyze' | 'other' | null>(null)
   const [refreshCount, refreshResources] = useState(0)
+  const [scheduleRun, setScheduleRun] = useState(0)
+  const [analysisRun, setAnalysisRun] = useState(0)
+  const calendarHeading = useRef<HTMLHeadingElement>(null)
+  const calendarStage = useRef<HTMLDivElement>(null)
+  const reportHeading = useRef<HTMLHeadingElement>(null)
   const pendingOperations = useRef(new Map<string, string>())
   const working = useRef(false)
+  const busy = pending !== null
 
   useEffect(() => {
     let active = true
@@ -96,6 +102,25 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     return () => { active = false }
   }, [client, draft.revision, lang, refreshCount])
 
+  useEffect(() => {
+    if (!scheduleRun) return
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    calendarHeading.current?.focus({ preventScroll: true })
+    calendarHeading.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
+    const animation = reduce ? undefined : calendarStage.current?.animate?.(
+      [{ opacity: .25, translate: '0 8px' }, { opacity: 1, translate: '0 0' }],
+      { duration: 350, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+    )
+    return () => animation?.cancel()
+  }, [scheduleRun])
+
+  useEffect(() => {
+    if (!analysisRun) return
+    reportHeading.current?.focus({ preventScroll: true })
+    reportHeading.current?.scrollIntoView({ block: 'start',
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }, [analysisRun])
+
   const activePlan = plan?.draft_revision === draft.revision ? plan : null
   const visiblePlan = showPlan && !currentWeek ? activePlan : null
   const shownPreview = preview?.revision === draft.revision ? preview : null
@@ -105,13 +130,13 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
   const report = activePlan?.reports[targetId]
   const errors = draft.issues.some(issue => issue.severity === 'Error')
 
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: () => Promise<void>, operation: NonNullable<typeof pending> = 'other') {
     if (working.current) return
     working.current = true
-    setBusy(true); setError(null); setStatus('')
+    setPending(operation); setError(null); setStatus('')
     try { await action() }
     catch (failure) { setError(failure) }
-    finally { working.current = false; setBusy(false) }
+    finally { working.current = false; setPending(null) }
   }
 
   async function sendOperation<T>(path: string, body: object) {
@@ -127,17 +152,22 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
     void perform(async () => {
       const next = await sendOperation<Plan>(`/plans?lang=${lang}`, { expected_revision: draft.revision, earlier, later })
       setPlan(next); setShowPlan(true); setCurrentWeek(false)
+      setScheduleRun(value => value + 1)
       if (next.id === activePlan?.id || next.applied.length || next.manual_adjusted) {
         setStatus(t('Đã dùng lại lịch đã có với cùng điều kiện.', 'Kept the existing schedule for these settings.'))
       }
-    })
+    }, 'schedule')
   }
 
   function analyze() {
     if (!activePlan || !targetId) return
-    void perform(async () => setPlan(await client.send<Plan>(`/plans/${activePlan.id}/conflicts?lang=${lang}`, {
-      expected_version: activePlan.version, task_id: targetId,
-    })))
+    void perform(async () => {
+      const result = await client.send<Plan>(`/plans/${activePlan.id}/conflicts?lang=${lang}`, {
+        expected_version: activePlan.version, task_id: targetId,
+      })
+      setPlan(result)
+      setAnalysisRun(value => value + 1)
+    }, 'analyze')
   }
 
   function apply(id: number, duration?: number) {
@@ -227,7 +257,8 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
       <section className="panel calendar-panel">
         <div className="section-head">
           <div className="panel-heading"><span className="panel-icon mint"><Icon name="calendar" /></span>
-            <h2>{visiblePlan ? t('Lịch đã xếp', 'Scheduled week') : t('Xem trước', 'Week preview')}</h2></div>
+            <h2 className="planner-destination" tabIndex={-1} ref={calendarHeading}>
+              {visiblePlan ? t('Lịch đã xếp', 'Scheduled week') : t('Xem trước', 'Week preview')}</h2></div>
           <div className="inline">
             {activePlan && !currentWeek && <button onClick={() => setShowPlan(value => !value)} disabled={busy}>
               {visiblePlan ? t('Xem bản nháp', 'Show draft') : t('Xem lịch đã xếp', 'Show schedule')}</button>}
@@ -240,9 +271,11 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
           'Viewing the current week. Changing the view leaves the planning week in place.')}</p>}
         {!currentWeek && week !== currentMonday() && <p className="muted">{t('Vạch giờ hiện tại chỉ hiện trong tuần có ngày hôm nay.',
           'The current-time marker appears in the week that contains today.')}</p>}
-        {visiblePlan || shownPreview ? <Calendar events={shownEvents} week={week} lang={lang} t={t} mode={calendarMode}
-          onEvent={showEvent} onDrop={moveEvent} /> :
-          <p role="status">{t('Đang tải lịch…', 'Loading calendar…')}</p>}
+        <div className="calendar-stage" ref={calendarStage} aria-busy={pending === 'schedule'}>
+          {visiblePlan || shownPreview ? <Calendar events={shownEvents} week={week} lang={lang} t={t} mode={calendarMode}
+            onEvent={showEvent} onDrop={moveEvent} /> :
+            <p role="status" className="loading-status">{t('Đang tải lịch…', 'Loading calendar…')}</p>}
+        </div>
         <div className="calendar-legend">
           <span><i className={visiblePlan ? 'swatch planned-fixed' : 'swatch fixed'} />{t('Việc cố định', 'Fixed tasks')}</span>
           {visiblePlan && <span><i className="swatch deadline" />{t('Việc có hạn chót', 'Deadline tasks')}</span>}
@@ -280,7 +313,8 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
             <label>{t('Có thể ngủ muộn hơn (phút)', 'Can stay up later (minutes)')}
               <input type="number" min="0" max="60" required value={later} onChange={event => setLater(+event.target.value)} /></label>
             <button className="primary" disabled={busy || errors || !draft.deadline_tasks.length}>
-              {busy ? t('Đang xử lý…', 'Working…') : t('Chạy xếp lịch', 'Run scheduler')}</button>
+              {pending === 'schedule' ? <span role="status" className="loading-status">{t('Đang xếp lịch…', 'Scheduling…')}</span>
+                : t('Chạy xếp lịch', 'Run scheduler')}</button>
           </form>
           {Boolean(shownPreview) && !visiblePlan && <p className="muted">{t('Thời gian rảnh', 'Free time')} · {shownPreview?.free_minutes}′</p>}
           {!draft.deadline_tasks.length && <p className="muted">{t('Thêm ít nhất một việc có hạn chót để chạy xếp lịch.',
@@ -296,10 +330,12 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
             activePlan.optimal ? t('Solver đã chứng minh lịch tối ưu.', 'Solver proved optimality.') :
               t('Lịch tốt nhất tìm được trong thời gian chạy.', 'Best schedule found within the time limit.')}</p>
           {activePlan.unscheduled.length ? <>
-            <label>{t('Việc chưa xếp', 'Unscheduled task')}<select value={targetId} onChange={event => setTarget(event.target.value)}>
+            <label>{t('Việc chưa xếp', 'Unscheduled task')}<select value={targetId} disabled={busy} onChange={event => setTarget(event.target.value)}>
               {activePlan.unscheduled.map(task => <option key={task.id} value={task.id}>{task.name} ({task.minutes}′)</option>)}
             </select></label>
-            <button onClick={analyze} disabled={busy}>{t('Phân tích 3 phương án', 'Analyze 3 options')}</button>
+            <button onClick={analyze} disabled={busy}>
+              {pending === 'analyze' ? <span role="status" className="loading-status">{t('Đang phân tích…', 'Analyzing…')}</span>
+                : t('Phân tích 3 phương án', 'Analyze 3 options')}</button>
           </> : <p>{t('Đã xếp đủ các việc còn giữ.', 'All retained tasks were scheduled.')}</p>}
           {activePlan.applied.length > 0 && <details><summary>{t('Phương án đã áp dụng', 'Applied options')} ({activePlan.applied.length})</summary>
             <ul className="simple-list">{activePlan.applied.map((value, index) => <li key={index}>
@@ -312,10 +348,11 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
         </section>}
       </aside>
     </div>
-    {report && activePlan && <section className="panel form-stack">
-      <div className="section-head"><h2>{t('Phương án xử lý xung đột', 'Conflict options')}</h2>
+    {report && activePlan && <section key={`${activePlan.id}:${activePlan.version}:${targetId}:${analysisRun}`} className="panel form-stack conflict-report">
+      <div className="section-head"><h2 className="planner-destination" tabIndex={-1} ref={reportHeading}>
+        {t('Phương án xử lý xung đột', 'Conflict options')}</h2>
         <span className="muted">AI · {report.ai_status}</span></div>
-      {report.options.map(option => <ConflictOption key={`${activePlan.id}:${activePlan.version}:${targetId}:${option.id}`}
+      {report.options.map(option => <ConflictOption key={option.id}
         option={option} week={activePlan.week_start} lang={lang} t={t} busy={busy} apply={apply} />)}
     </section>}
     {expanded && !edit && !selected && <Modal title={weekLabel(week, lang)} onClose={() => setExpanded(false)} busy={busy} t={t} wide>

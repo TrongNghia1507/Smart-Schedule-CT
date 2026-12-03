@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import FullCalendar from '@fullcalendar/react'
 import interactionPlugin from '@fullcalendar/interaction'
 import timeGridPlugin from '@fullcalendar/timegrid'
@@ -54,6 +54,8 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
   const [day, setDay] = useState(() => mode === 'now' && dates.includes(today) ? today : week)
   const view = preferred ?? (narrow ? 'day' : 'week')
   const date = view === 'day' ? day : week
+  const scrollRegion = useRef<HTMLDivElement>(null)
+  const calendar = useRef<FullCalendar>(null)
   const dateFormat = new Intl.DateTimeFormat(lang === 'vi' ? 'vi-VN' : 'en-GB', {
     weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
   })
@@ -66,6 +68,28 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
     media.addEventListener('change', change)
     return () => media.removeEventListener('change', change)
   }, [])
+  useEffect(() => {
+    const region = scrollRegion.current
+    if (!region || typeof ResizeObserver === 'undefined') return
+    let width = region.getBoundingClientRect().width
+    let resizeFrame = 0
+    // The sidebar changes the calendar's width without resizing the window.
+    const observer = new ResizeObserver(([entry]) => {
+      const nextWidth = entry.contentRect.width
+      if (nextWidth === width) return
+      width = nextWidth
+      if (resizeFrame) return
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = 0
+        calendar.current?.getApi().updateSize()
+      })
+    })
+    observer.observe(region)
+    return () => {
+      observer.disconnect()
+      window.cancelAnimationFrame(resizeFrame)
+    }
+  }, [view, date])
   const canDrag = Boolean(onDrop)
   const calendarEvents = useMemo(() => events.map(event => {
     if (reservedKinds.has(event.extendedProps?.kind)) {
@@ -92,10 +116,10 @@ function CalendarView({ events, week, lang, t, compact, mode, expanded, onDrop, 
         </button>)}
       </div>}
     </div>
-    <div key={`${view}:${date}`} className={view === 'day' ? 'calendar-scroll calendar-day' : 'calendar-scroll'} role="region" tabIndex={0}
+    <div key={`${view}:${date}`} ref={scrollRegion} className={view === 'day' ? 'calendar-scroll calendar-day' : 'calendar-scroll'} role="region" tabIndex={0}
       aria-label={view === 'day' ? t('Lịch từng ngày', 'Daily calendar') : t('Lịch tuần', 'Weekly calendar')}>
     <FullCalendar
-      plugins={plugins} initialView={view === 'day' ? 'timeGridDay' : 'timeGridWeek'} initialDate={date}
+      ref={calendar} plugins={plugins} initialView={view === 'day' ? 'timeGridDay' : 'timeGridWeek'} initialDate={date}
       locales={locales} locale={lang === 'vi' ? 'vi' : 'en-gb'} timeZone="Asia/Ho_Chi_Minh"
       now={() => vnClock.format(new Date()).replace(' ', 'T')} nowIndicator={!compact}
       firstDay={1} headerToolbar={false} allDaySlot={false} scrollTime={initialScroll(visibleEvents, mode === 'now' && date !== today && view === 'day' ? undefined : mode)}
