@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import type { Client } from '../lib/api'
+import { tradeoffWording, type TradeoffPrompt } from '../lib/rating-tradeoffs'
 import { ErrorBox, type T } from './ui'
 
 type Scores = { satisfaction: number | null; importance: number }
@@ -10,7 +11,7 @@ type Rating = {
 }
 type Schema = {
   criteria: { key: string; title: string; question: string }[]
-  tradeoffs: { key: string; title: string; a: string; b: string }[]; tradeoff_labels: Record<string, string>
+  tradeoffs: TradeoffPrompt[]; tradeoff_labels: Record<string, string>
   adoption: string[]; vs_manual: Record<string, string>; no_baseline: string; problems: string[]
 }
 type Detail = { rating: Rating | null; facts: Record<string, string[]>; metrics: {
@@ -31,32 +32,15 @@ function Select({ label, name, choices, initial, t }: {
 }
 
 const tradeoffValues = [-2, -1, 0, 1, 2]
-const englishTradeoffs = [
-  ['Fit more work or keep work in longer blocks?',
-    'Fit more tasks into the week, even if some are split into several sessions.',
-    'Keep each task in fewer sessions, even if that means dropping or shortening a few tasks.'],
-  ['Finish early or spread work across the week?',
-    'Finish early with time for setbacks, even if some days are busier.',
-    'Spread work across days and leave more time for rest, even if tasks finish closer to their deadlines.'],
-  ['Keep personal commitments or fit more work?',
-    'Keep sleep times, fixed events and task durations, even if a few tasks are left out.',
-    'Change some times or shorten some tasks so more work can fit.'],
-  ['Do important work first or avoid busy days?',
-    'Schedule important work first, even if some days are much busier.',
-    'Spread work across days, even if important work is scheduled later.'],
-  ['Keep work together or finish sooner?',
-    'Do each task with fewer interruptions, even if it finishes later.',
-    'Split tasks into shorter sessions so they finish sooner.'],
-]
 const englishPreferences = ['Strongly prefer A', 'Somewhat prefer A', 'Both are equal', 'Somewhat prefer B', 'Strongly prefer B']
 
-function TradeoffQuestion({ question, index, labels, initial, invalid, onChoose, t }: {
-  question: Schema['tradeoffs'][number]; index: number; labels: Schema['tradeoff_labels']; initial?: number
+function TradeoffQuestion({ question, labels, initial, invalid, onChoose, t }: {
+  question: TradeoffPrompt; labels: Schema['tradeoff_labels']; initial?: number
   invalid: boolean; onChoose: () => void; t: T
 }) {
   const [value, setValue] = useState(initial)
   const id = useId()
-  const [title, optionA, optionB] = englishTradeoffs[index]
+  const { title, a, b } = tradeoffWording(question, t)
   const preference = (position: number) => t(labels[position], englishPreferences[position + 2])
   const choose = (control: HTMLInputElement | HTMLButtonElement, position: number) => {
     if (control.form) control.form.dataset.dirty = 'true'
@@ -64,10 +48,10 @@ function TradeoffQuestion({ question, index, labels, initial, invalid, onChoose,
     onChoose()
   }
   return <fieldset className="compact form-stack tradeoff-question">
-    <legend id={`${id}-title`}>{t(question.title, title)}</legend>
+    <legend id={`${id}-title`}>{title}</legend>
     <div className="tradeoff-options">
-      <p id={`${id}-a`}><b>A</b> {t(question.a, optionA)}</p>
-      <p id={`${id}-b`}><b>B</b> {t(question.b, optionB)}</p>
+      <p id={`${id}-a`}><b>A</b> {a}</p>
+      <p id={`${id}-b`}><b>B</b> {b}</p>
     </div>
     <input type="hidden" name={`trade:${question.key}`} value={value ?? ''} />
     <div className={`tradeoff-scale${value === undefined ? ' unanswered' : ''}`}>
@@ -197,8 +181,8 @@ export function RatingForm({ client, ratingKey, t }: { client: Client; ratingKey
       </div>
     </fieldset>)}
     <h3>{t('B. Nếu phải chọn, bạn thích cách nào hơn?', 'B. If you had to choose, which would you prefer?')}</h3>
-    {schema.tradeoffs.map((question, index) => <TradeoffQuestion key={`${ratingKey}:${question.key}`}
-      question={question} index={index} labels={schema.tradeoff_labels} initial={rating?.tradeoffs[question.key]}
+    {schema.tradeoffs.map(question => <TradeoffQuestion key={`${ratingKey}:${question.key}`}
+      question={question} labels={schema.tradeoff_labels} initial={rating?.tradeoffs[question.key]}
       invalid={tradeoffError === question.key} onChoose={() => {
         if (tradeoffError === question.key) setTradeoffError(null)
       }} t={t} />)}

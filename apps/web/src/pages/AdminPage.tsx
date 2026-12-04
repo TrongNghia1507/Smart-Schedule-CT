@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ErrorBox, type T } from '../components/ui'
+import { UserTrends, type UserTrendsData } from '../components/UserTrends'
 import { API, type Client, type Lang } from '../lib/api'
 import { currentMonday, dateInWeek, vietnamDay, weekLabel } from '../lib/dates'
 
@@ -11,7 +12,7 @@ type Criterion = { key: string; short: string; n: number; satisfaction: number |
   low_count: number; priority_gap: number | null }
 type Overview = {
   kpi: Record<string, number | null>; users: UserRow[]; ratings: RatingRow[]
-  criteria: Criterion[]; overall_distribution: Record<string, number>
+  criteria: Criterion[]; overall_distribution: Record<string, number>; user_trends: UserTrendsData
   logins: { at: string; user_id: number }[]
 }
 type Tab = 'overview' | 'ratings' | 'users' | 'settings'
@@ -165,6 +166,7 @@ function OverviewPanels({ data, lang, t }: { data: Overview; lang: Lang; t: T })
       </div>
     </section>
     <FeedbackSignals criteria={data.criteria} lang={lang} t={t} />
+    <UserTrends data={data.user_trends} lang={lang} t={t} />
   </>
 }
 

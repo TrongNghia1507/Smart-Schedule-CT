@@ -254,6 +254,10 @@ def test_conflict_and_rating_survive_restart():
         assert response.status_code == 200
         overview = admin.get(API + "/admin/overview").json()
         assert overview["kpi"]["ratings_total"] == 1
+        trends = overview["user_trends"]
+        assert len(trends["questions"]) == 5
+        assert all(question["n"] == question["balanced"] == 1 for question in trends["questions"])
+        assert trends["priorities"] == []
         assert "password_hash" not in overview["users"][0]
         assert admin.get(API + "/admin/ratings.csv", params={"score": 5}).content.startswith(b"\xef\xbb\xbf")
         assert b"conflict" not in admin.get(API + "/admin/ratings.csv", params={"score": 4}).content

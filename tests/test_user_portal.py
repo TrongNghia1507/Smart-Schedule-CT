@@ -163,3 +163,37 @@ def test_overview_empty_db(db):
     data = repository.overview(db)
     assert data["kpi"]["users_total"] == 0 and data["kpi"]["nps"] is None and data["kpi"]["overall_mean"] is None
     assert data["kpi"]["accepted_ratings"] == 0 and data["kpi"]["accept_rate"] is None
+    assert all(question["n"] == 0 for question in data["user_trends"]["questions"])
+    assert data["user_trends"]["priorities"] == []
+
+
+def test_user_trends_count_latest_answer_per_account_and_rank_clear_preferences(db, monkeypatch):
+    keys = [question["key"] for question in TRADEOFFS]
+    users = [make_user(db, f"user_{index}") for index in range(4)]
+    week = "2026-11-30"
+    monkeypatch.setattr(repository, "utc_now", lambda: "2026-11-30T09:00:00+00:00")
+    repository.save_rating(users[0].id, "older-schedule", week, {
+        **answers(), "tradeoffs": {keys[0]: -2, keys[1]: -2},
+    }, {}, db)
+
+    monkeypatch.setattr(repository, "utc_now", lambda: "2026-12-01T09:00:00+00:00")
+    votes = [(2, None, -1, 0, 1), (1, -1, -2, 0, 2), (2, 0, 2, -1, 0), (-2, None, 1, 1, None)]
+    for user, choices in zip(users, votes):
+        repository.save_rating(user.id, "newer-schedule", week, {
+            **answers(), "tradeoffs": {key: vote for key, vote in zip(keys, choices) if vote is not None},
+        }, {}, db)
+
+    data = repository.overview(db)
+    assert data["tradeoffs"][0]["n"] == 5
+    trends = data["user_trends"]
+    assert [question["key"] for question in trends["questions"]] == keys
+    counts = [
+        (item["n"], item["toward_a"], item["balanced"], item["toward_b"])
+        for item in trends["questions"]
+    ]
+    assert counts == [(4, 1, 0, 3), (3, 2, 1, 0), (4, 2, 0, 2), (4, 1, 2, 1), (3, 0, 1, 2)]
+    assert trends["priorities"] == [
+        {"key": keys[0], "direction": "b", "count": 3, "rank": 1},
+        {"key": keys[1], "direction": "a", "count": 2, "rank": 2},
+        {"key": keys[4], "direction": "b", "count": 2, "rank": 2},
+    ]

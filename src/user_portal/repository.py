@@ -67,13 +67,59 @@ def _nps(scores) -> float | None:
     return round((promoters - detractors) / len(scores) * 100)
 
 
+def _tradeoff_counts(votes):
+    return {
+        "n": len(votes),
+        "toward_a": sum(1 for vote in votes if vote < 0),
+        "balanced": sum(1 for vote in votes if vote == 0),
+        "toward_b": sum(1 for vote in votes if vote > 0),
+    }
+
+
+def _tradeoff_report(ratings, user_ids):
+    tradeoff_stats = []
+    questions = []
+    priorities = []
+    for question in TRADEOFFS:
+        # Ratings arrive newest first so repeated ratings cannot outvote other accounts.
+        votes = []
+        votes_by_user = {}
+        for rating in ratings:
+            vote = rating["tradeoffs"].get(question["key"])
+            if type(vote) is not int or not -2 <= vote <= 2:
+                continue
+            votes.append(vote)
+            user_id = rating["user_id"]
+            if user_id in user_ids:
+                votes_by_user.setdefault(user_id, vote)
+
+        tradeoff_stats.append({
+            **question, **_tradeoff_counts(votes), "mean": round(mean(votes), 2) if votes else None,
+        })
+        counts = _tradeoff_counts(votes_by_user.values())
+        questions.append({**question, **counts})
+        a, neutral, b = counts["toward_a"], counts["balanced"], counts["toward_b"]
+        if a > max(neutral, b):
+            priorities.append({"key": question["key"], "direction": "a", "count": a})
+        elif b > max(neutral, a):
+            priorities.append({"key": question["key"], "direction": "b", "count": b})
+
+    priorities.sort(key=lambda item: -item["count"])
+    support = sorted({item["count"] for item in priorities}, reverse=True)
+    ranks = {count: rank for rank, count in enumerate(support, 1)}
+    return tradeoff_stats, {
+        "questions": questions,
+        "priorities": [{**item, "rank": ranks[item["count"]]} for item in priorities],
+    }
+
+
 def overview(path=None) -> dict:
     """Toàn bộ số liệu cho trang admin, tính một lần."""
     with connect(path) as conn:
         users = [dict(r) for r in conn.execute("SELECT * FROM users WHERE role='user' ORDER BY created_at DESC")]
         ratings = [dict(r) for r in conn.execute(
             "SELECT r.*, u.username, u.full_name, u.user_group FROM ratings r "
-            "JOIN users u ON u.id=r.user_id ORDER BY r.updated_at DESC")]
+            "JOIN users u ON u.id=r.user_id ORDER BY r.updated_at DESC, r.id DESC")]
         finalized = [dict(r) for r in conn.execute("SELECT * FROM finalized_schedules")]
         logins = [dict(r) for r in conn.execute(
             "SELECT le.at, le.user_id FROM login_events le JOIN users u ON u.id=le.user_id WHERE u.role='user'")]
@@ -108,17 +154,7 @@ def overview(path=None) -> dict:
             "priority_gap": round(mean([i * (5 - s) for s, i in weighted_pairs]), 2) if weighted_pairs else None,
         })
 
-    tradeoff_stats = []
-    for item in TRADEOFFS:
-        votes = [r["tradeoffs"].get(item["key"]) for r in ratings]
-        votes = [v for v in votes if v is not None]
-        tradeoff_stats.append({
-            **item, "n": len(votes),
-            "toward_a": sum(1 for v in votes if v < 0),
-            "balanced": sum(1 for v in votes if v == 0),
-            "toward_b": sum(1 for v in votes if v > 0),
-            "mean": round(mean(votes), 2) if votes else None,
-        })
+    tradeoff_stats, user_trends = _tradeoff_report(ratings, {user["id"] for user in users})
 
     problems = defaultdict(int)
     for rating in ratings:
@@ -159,6 +195,7 @@ def overview(path=None) -> dict:
         },
         "criteria": criteria_stats,
         "tradeoffs": tradeoff_stats,
+        "user_trends": user_trends,
         "problems": dict(sorted(problems.items(), key=lambda kv: -kv[1])),
         "adoption": dict(adoption),
         "overall_distribution": {s: overall.count(s) for s in range(1, 6)},
