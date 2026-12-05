@@ -72,7 +72,7 @@ def ratings_export(
         row = {
             "Người dùng": rating["username"], "Họ tên": rating["full_name"], "Nhóm": rating["user_group"],
             "Tuần": rating["week_start"], "Cập nhật": local(rating["updated_at"]),
-            "Hài lòng chung": rating["overall"], "Giới thiệu (0-10)": rating["nps"], "Cách dùng": rating["adoption"],
+            "Hài lòng chung": rating["overall"], "Cách dùng": rating["adoption"],
             "So với tự xếp": rating["vs_manual"], "Độ dễ hiểu phương án": rating["conflict_clarity"],
         }
         for item in rating_schema.CRITERIA:

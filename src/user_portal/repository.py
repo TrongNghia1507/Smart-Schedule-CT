@@ -10,6 +10,12 @@ from statistics import mean, pstdev
 from .db import connect, utc_now
 from .rating_schema import ADOPTION_OPTIONS, CRITERIA, TRADEOFFS
 
+_RATING_COLUMNS = (
+    "r.id, r.user_id, r.schedule_key, r.week_start, r.created_at, r.updated_at, r.overall, "
+    "r.adoption, r.vs_manual, r.conflict_clarity, r.criteria_json, r.tradeoffs_json, r.problems_json, "
+    "r.metrics_json, r.comment_good, r.comment_improve"
+)
+
 
 def record_finalized(user_id, key, week_start, complete, used_conflict, path=None, *, conn=None) -> None:
     with (nullcontext(conn) if conn is not None else connect(path)) as conn:
@@ -22,7 +28,9 @@ def record_finalized(user_id, key, week_start, complete, used_conflict, path=Non
 
 def get_rating(user_id, key, path=None):
     with connect(path) as conn:
-        row = conn.execute("SELECT * FROM ratings WHERE user_id=? AND schedule_key=?", (user_id, key)).fetchone()
+        row = conn.execute(
+            f"SELECT {_RATING_COLUMNS} FROM ratings r WHERE r.user_id=? AND r.schedule_key=?", (user_id, key)
+        ).fetchone()
         return dict(row) if row else None
 
 
@@ -30,7 +38,7 @@ def save_rating(user_id, key, week_start, answers: dict, metrics: dict, path=Non
     """Thêm mới hoặc cập nhật đánh giá của cùng người dùng cho cùng một lịch."""
     stamp = utc_now()
     values = (
-        answers["overall"], answers.get("nps"), answers.get("adoption"), answers.get("vs_manual"),
+        answers["overall"], answers.get("adoption"), answers.get("vs_manual"),
         answers.get("conflict_clarity"),
         json.dumps(answers["criteria"], ensure_ascii=False),
         json.dumps(answers["tradeoffs"], ensure_ascii=False),
@@ -41,11 +49,11 @@ def save_rating(user_id, key, week_start, answers: dict, metrics: dict, path=Non
     )
     with connect(path) as conn:
         conn.execute(
-            """INSERT INTO ratings(user_id, schedule_key, week_start, created_at, updated_at, overall, nps,
+            """INSERT INTO ratings(user_id, schedule_key, week_start, created_at, updated_at, overall,
                adoption, vs_manual, conflict_clarity, criteria_json, tradeoffs_json, problems_json,
-               metrics_json, comment_good, comment_improve) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               metrics_json, comment_good, comment_improve) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(user_id, schedule_key) DO UPDATE SET
-               updated_at=excluded.updated_at, overall=excluded.overall, nps=excluded.nps,
+               updated_at=excluded.updated_at, overall=excluded.overall,
                adoption=excluded.adoption, vs_manual=excluded.vs_manual, conflict_clarity=excluded.conflict_clarity,
                criteria_json=excluded.criteria_json, tradeoffs_json=excluded.tradeoffs_json,
                problems_json=excluded.problems_json, metrics_json=excluded.metrics_json,
@@ -56,15 +64,6 @@ def save_rating(user_id, key, week_start, answers: dict, metrics: dict, path=Non
 
 def _days_ago(days: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
-
-
-def _nps(scores) -> float | None:
-    scores = [s for s in scores if s is not None]
-    if not scores:
-        return None
-    promoters = sum(1 for s in scores if s >= 9)
-    detractors = sum(1 for s in scores if s <= 6)
-    return round((promoters - detractors) / len(scores) * 100)
 
 
 def _tradeoff_counts(votes):
@@ -118,7 +117,7 @@ def overview(path=None) -> dict:
     with connect(path) as conn:
         users = [dict(r) for r in conn.execute("SELECT * FROM users WHERE role='user' ORDER BY created_at DESC")]
         ratings = [dict(r) for r in conn.execute(
-            "SELECT r.*, u.username, u.full_name, u.user_group FROM ratings r "
+            f"SELECT {_RATING_COLUMNS}, u.username, u.full_name, u.user_group FROM ratings r "
             "JOIN users u ON u.id=r.user_id ORDER BY r.updated_at DESC, r.id DESC")]
         finalized = [dict(r) for r in conn.execute("SELECT * FROM finalized_schedules")]
         logins = [dict(r) for r in conn.execute(
@@ -189,7 +188,6 @@ def overview(path=None) -> dict:
             "response_rate": round(len(ratings) / len(finalized), 3) if finalized else None,
             "overall_mean": round(mean(overall), 2) if overall else None,
             "overall_std": round(pstdev(overall), 2) if len(overall) > 1 else 0.0,
-            "nps": _nps([r["nps"] for r in ratings]),
             "accepted_ratings": accepted_ratings,
             "accept_rate": round(accepted_ratings / len(ratings), 3) if ratings else None,
         },

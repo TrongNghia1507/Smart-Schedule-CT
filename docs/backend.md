@@ -77,7 +77,6 @@ feedback_service.submit_feedback(user["id"], view["schedule_id"], {
     "overall_satisfaction": 4,
     "usage_intent": "minor_edits",                # nhận cả mã hoặc nhãn tiếng Việt trên form
     "vs_self_scheduling": "slightly_better",
-    "nps_score": 8,                               # 0..10
     "conflict_clarity_score": 4,                  # 1..5 hoặc None nếu không có xung đột
     "reported_issues": ["too_many_small_chunks"], # mảng mã hoặc nhãn pill tiếng Việt
     "best_aspect": "Xếp đủ toàn bộ việc bắt buộc.",

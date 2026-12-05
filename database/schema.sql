@@ -237,7 +237,7 @@ CREATE TABLE schedule_histories (
 -- 9. ĐÁNH GIÁ LỊCH VỪA CHỐT - 4 PHẦN A, B, C, D (Phục vụ xuất CSV làm báo cáo đồ án)
 --    + Phần A (7 tiêu chí): sat_* nhận 1..5 hoặc NULL ("Không áp dụng"); imp_* bắt buộc 1..5
 --    + Phần B (5 cặp đánh đổi): 1=Hẳn A, 2=Hơi nghiêng A, 3=Cân bằng, 4=Hơi nghiêng B, 5=Hẳn B
---    + Phần C (Đánh giá chung): hài lòng tổng thể 1..5, cách dùng, so với tự xếp, NPS 0..10, rõ ràng conflict 1..5/NULL
+--    + Phần C (Đánh giá chung): hài lòng tổng thể 1..5, cách dùng, so với tự xếp, rõ ràng conflict 1..5/NULL
 --    + Phần D (Vấn đề & góp ý): mảng JSON các tag vấn đề + 2 câu tự luận mở (không bắt buộc)
 -- ----------------------------------------------------------------------------
 CREATE TABLE feedbacks (
@@ -286,7 +286,6 @@ CREATE TABLE feedbacks (
                                 'much_better',             -- Tốt hơn nhiều
                                 'never_self_scheduled'     -- Tôi chưa từng tự xếp lịch tuần
                             ) NOT NULL,
-    nps_score               TINYINT UNSIGNED NOT NULL,     -- 0..10: Khả năng giới thiệu công cụ cho người khác
     conflict_clarity_score  TINYINT UNSIGNED DEFAULT NULL, -- 1..5 (NULL nếu lịch không phát sinh xung đột)
 
     -- === PHẦN D: Vấn đề gặp phải và góp ý tự do ===
@@ -324,7 +323,6 @@ CREATE TABLE feedbacks (
     CONSTRAINT chk_tradeoff_5       CHECK (tradeoff_pair_5 BETWEEN 1 AND 5),
 
     CONSTRAINT chk_overall_sat      CHECK (overall_satisfaction BETWEEN 1 AND 5),
-    CONSTRAINT chk_nps_score        CHECK (nps_score BETWEEN 0 AND 10),
     CONSTRAINT chk_conflict_clarity CHECK (conflict_clarity_score IS NULL OR (conflict_clarity_score BETWEEN 1 AND 5))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE login_events (
@@ -355,7 +353,6 @@ CREATE TABLE ratings (
     created_at          VARCHAR(40) NOT NULL,
     updated_at          VARCHAR(40) NOT NULL,
     overall             TINYINT NOT NULL,
-    nps                 TINYINT DEFAULT NULL,
     adoption            VARCHAR(100) DEFAULT NULL,
     vs_manual           TINYINT DEFAULT NULL,
     conflict_clarity    TINYINT DEFAULT NULL,

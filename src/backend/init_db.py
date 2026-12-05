@@ -61,6 +61,25 @@ def _ensure_database() -> None:
         pass
 
 
+def _clear_legacy_rating_scores(cur) -> None:
+    """Xóa giá trị khảo sát đã ngừng thu thập trong các bảng được tạo trước đây."""
+    cur.execute(
+        """SELECT TABLE_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA=DATABASE() AND (
+               (TABLE_NAME='ratings' AND COLUMN_NAME='nps')
+               OR (TABLE_NAME='feedbacks' AND COLUMN_NAME='nps_score')
+           )"""
+    )
+    columns = {row["TABLE_NAME"]: row["IS_NULLABLE"] for row in cur.fetchall()}
+    if columns.get("feedbacks") == "NO":
+        cur.execute("ALTER TABLE feedbacks MODIFY COLUMN nps_score TINYINT UNSIGNED NULL DEFAULT NULL")
+    if "ratings" in columns:
+        cur.execute("UPDATE ratings SET nps=NULL WHERE nps IS NOT NULL")
+    if "feedbacks" in columns:
+        # Giữ mốc gửi khảo sát khi xóa giá trị cũ khỏi phiên bản bảng có ON UPDATE.
+        cur.execute("UPDATE feedbacks SET nps_score=NULL, updated_at=updated_at WHERE nps_score IS NOT NULL")
+
+
 def apply_schema(schema_path: str | Path | None = None, drop_existing: bool = False) -> int:
     """Chạy schema. Trả số câu lệnh đã thực thi."""
     _ensure_database()
@@ -79,6 +98,7 @@ def apply_schema(schema_path: str | Path | None = None, drop_existing: bool = Fa
                     statement = re.sub(r"(?i)^CREATE\s+TABLE\s+", "CREATE TABLE IF NOT EXISTS ",
                                        statement, count=1)
                 cur.execute(statement)
+            _clear_legacy_rating_scores(cur)
         conn.commit()
     finally:
         conn.close()

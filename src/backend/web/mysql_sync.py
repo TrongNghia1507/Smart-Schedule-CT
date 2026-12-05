@@ -327,7 +327,6 @@ def sync_rating_saved(user_id: int, week_start: str, payload: dict, metrics: dic
             "overall_satisfaction": payload["overall"],
             "usage_intent": payload["adoption"],
             "vs_self_scheduling": _VS_MANUAL_CODE_MAP.get(payload.get("vs_manual"), "never_self_scheduled"),
-            "nps_score": payload["nps"],
             "conflict_clarity_score": payload.get("conflict_clarity"),
             "reported_issues": problems,
             "best_aspect": payload.get("comment_good") or "",

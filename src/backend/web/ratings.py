@@ -52,7 +52,6 @@ class Rating(BaseModel):
     overall: Score
     adoption: str
     vs_manual: Score | None
-    nps: int = Field(ge=0, le=10, strict=True)
     conflict_clarity: Score | None = None
     problems: list[str]
     comment_good: str = Field(default="", max_length=600)

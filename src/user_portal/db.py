@@ -52,7 +52,6 @@ CREATE TABLE IF NOT EXISTS ratings(
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
     overall        INTEGER NOT NULL,
-    nps            INTEGER,
     adoption       TEXT,
     vs_manual      INTEGER,
     conflict_clarity INTEGER,
@@ -249,3 +248,6 @@ def init_schema(path: Path | str | None = None) -> None:
     with connect(path) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(ratings)")}
+        if "nps" in columns:
+            conn.execute("UPDATE ratings SET nps=NULL WHERE nps IS NOT NULL")

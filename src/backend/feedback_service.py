@@ -96,7 +96,7 @@ SELECT f.id AS feedback_id, f.created_at, f.updated_at,
        f.tradeoff_pair_1, f.tradeoff_pair_2, f.tradeoff_pair_3,
        f.tradeoff_pair_4, f.tradeoff_pair_5,
        f.overall_satisfaction, f.usage_intent, f.vs_self_scheduling,
-       f.nps_score, f.conflict_clarity_score,
+       f.conflict_clarity_score,
        f.reported_issues_json, f.best_aspect, f.needs_improvement,
        f.system_metrics_json
 FROM feedbacks f
@@ -187,7 +187,6 @@ def submit_feedback(user_id: int, schedule_id: int, payload: dict) -> int:
             "overall_satisfaction": 4,
             "usage_intent": "minor_edits",
             "vs_self_scheduling": "slightly_better",
-            "nps_score": 8,
             "conflict_clarity_score": 4,   # None nếu lịch không có xung đột
             # Phần D - Vấn đề & góp ý
             "reported_issues": ["too_many_small_chunks"],
@@ -223,7 +222,6 @@ def submit_feedback(user_id: int, schedule_id: int, payload: dict) -> int:
     overall = _parse_int_range(payload.get("overall_satisfaction"), 1, 5, "Mức hài lòng tổng thể")
     usage = _parse_enum(payload.get("usage_intent"), USAGE_INTENT_MAP, "Bạn sẽ dùng lịch này như thế nào")
     vs_self = _parse_enum(payload.get("vs_self_scheduling"), VS_SELF_MAP, "So với tự xếp lịch thường ngày")
-    nps = _parse_int_range(payload.get("nps_score"), 0, 10, "Khả năng giới thiệu (NPS 0–10)")
     conflict_clarity = _parse_int_range(
         payload.get("conflict_clarity_score"), 1, 5, "Đánh giá phương án xung đột", allow_none=True
     )
@@ -243,7 +241,7 @@ def submit_feedback(user_id: int, schedule_id: int, payload: dict) -> int:
         "tradeoff_pair_1", "tradeoff_pair_2", "tradeoff_pair_3",
         "tradeoff_pair_4", "tradeoff_pair_5",
         "overall_satisfaction", "usage_intent", "vs_self_scheduling",
-        "nps_score", "conflict_clarity_score",
+        "conflict_clarity_score",
         "reported_issues_json", "best_aspect", "needs_improvement",
     ]
     updatable = [c for c in columns if c not in ("user_id", "schedule_id")]
@@ -266,7 +264,7 @@ def submit_feedback(user_id: int, schedule_id: int, payload: dict) -> int:
             crit_vals["sat_constraints"], crit_vals["imp_constraints"],
             crit_vals["sat_feasibility"], crit_vals["imp_feasibility"],
             *tradeoff_vals,
-            overall, usage, vs_self, nps, conflict_clarity,
+            overall, usage, vs_self, conflict_clarity,
             json.dumps(issues, ensure_ascii=False), best_aspect, needs_improvement,
         ]
         placeholders = ", ".join(["%s"] * len(columns))
@@ -302,7 +300,6 @@ def get_feedback(user_id: int, schedule_id: int) -> dict | None:
         "overall_satisfaction": row["overall_satisfaction"],
         "usage_intent": row["usage_intent"],
         "vs_self_scheduling": row["vs_self_scheduling"],
-        "nps_score": row["nps_score"],
         "conflict_clarity_score": row["conflict_clarity_score"],
         "reported_issues": json.loads(row["reported_issues_json"] or "[]"),
         "best_aspect": row["best_aspect"],
@@ -341,7 +338,7 @@ def export_all_feedbacks_csv(admin_password: str) -> bytes:
         "tradeoff_pair_1", "tradeoff_pair_2", "tradeoff_pair_3",
         "tradeoff_pair_4", "tradeoff_pair_5",
         "overall_satisfaction", "usage_intent", "vs_self_scheduling",
-        "nps_score", "conflict_clarity_score",
+        "conflict_clarity_score",
         "reported_issues", "best_aspect", "needs_improvement",
         "system_metrics_json",
     ]
@@ -358,7 +355,7 @@ def export_all_feedbacks_csv(admin_password: str) -> bytes:
 
 
 def get_summary_stats(admin_password: str) -> dict:
-    """Thống kê tổng hợp toàn diện (NPS, điểm từng tiêu chí, xu hướng đánh đổi, tỉ lệ vấn đề) cho báo cáo."""
+    """Tổng hợp điểm từng tiêu chí, xu hướng đánh đổi và tỉ lệ vấn đề cho báo cáo."""
     _require_admin(admin_password)
     with db_readonly() as cur:
         cur.execute("SELECT COUNT(*) AS n FROM users")
@@ -388,10 +385,6 @@ def get_summary_stats(admin_password: str) -> dict:
         for i in range(1, 6)
     }
 
-    promoters = sum(1 for r in fb_rows if r["nps_score"] >= 9)
-    detractors = sum(1 for r in fb_rows if r["nps_score"] <= 6)
-    nps = round(100 * (promoters - detractors) / total_fb, 1) if total_fb else None
-
     issue_counts: dict[str, int] = {}
     usage_counts: dict[str, int] = {}
     vs_self_counts: dict[str, int] = {}
@@ -411,7 +404,6 @@ def get_summary_stats(admin_password: str) -> dict:
         "avg_overall_satisfaction": (
             round(sum(r["overall_satisfaction"] for r in fb_rows) / total_fb, 2) if total_fb else None
         ),
-        "nps": nps,
         "criteria_summary": criteria_avg,
         "tradeoff_averages": tradeoff_avg,
         "usage_intent_counts": usage_counts,

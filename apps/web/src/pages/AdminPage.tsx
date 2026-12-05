@@ -7,7 +7,7 @@ import { currentMonday, dateInWeek, vietnamDay, weekLabel } from '../lib/dates'
 type UserRow = { id: number; username: string; full_name: string; user_group: string | null; email: string | null
   created_at: string; last_login_at: string | null; login_count: number; ratings: number }
 type RatingRow = { id: number; username: string; user_group: string | null; week_start: string; created_at: string; updated_at: string
-  overall: number; nps: number | null; adoption: string; problems: string[]; comment_good: string; comment_improve: string }
+  overall: number; adoption: string; problems: string[]; comment_good: string; comment_improve: string }
 type Criterion = { key: string; short: string; n: number; satisfaction: number | null; importance: number | null
   low_count: number; priority_gap: number | null }
 type Overview = {
@@ -259,11 +259,11 @@ export function AdminPage({ client, onChanged, lang, t }: { client: Client; onCh
       </div>
       <p className="muted" role="status">{filtered.length}/{data.ratings.length} {t('đánh giá', 'ratings')}</p>
       <div className="table-wrap"><table><thead><tr>{[t('Người dùng', 'User'), t('Nhóm', 'Group'), t('Tuần', 'Week'),
-        t('Cập nhật', 'Updated'), t('Hài lòng', 'Satisfaction'), 'NPS', t('Cách dùng', 'Adoption'),
+        t('Cập nhật', 'Updated'), t('Hài lòng', 'Satisfaction'), t('Cách dùng', 'Adoption'),
         t('Vấn đề', 'Issues'), t('Điều tốt', 'What worked'), t('Cần cải thiện', 'What to improve')].map(label =>
         <th key={label}>{label}</th>)}</tr></thead><tbody>{filtered.map(row => <tr key={row.id}>
           <th scope="row">{row.username}</th><td>{row.user_group ?? '—'}</td><td>{row.week_start}</td><td>{format(row.updated_at)}</td>
-          <td>{row.overall}</td><td>{row.nps ?? '—'}</td><td>{row.adoption}</td>
+          <td>{row.overall}</td><td>{row.adoption}</td>
           <td>{row.problems.join(' · ') || '—'}</td><td>{row.comment_good || '—'}</td><td>{row.comment_improve || '—'}</td>
         </tr>)}</tbody></table></div>
     </section>}

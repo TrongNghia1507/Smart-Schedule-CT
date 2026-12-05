@@ -236,12 +236,14 @@ def test_conflict_and_rating_survive_restart():
         rating = {
             "criteria": {item["key"]: {"importance": 4, "satisfaction": None} for item in rating_schema.CRITERIA},
             "tradeoffs": {item["key"]: 0 for item in rating_schema.TRADEOFFS}, "overall": 4,
-            "nps": 8, "adoption": rating_schema.ADOPTION_OPTIONS[0], "vs_manual": None,
+            "adoption": rating_schema.ADOPTION_OPTIONS[0], "vs_manual": None,
             "conflict_clarity": 4, "problems": [], "comment_good": "Dễ dùng",
         }
         assert client.put(ratings_path, headers=headers, json=rating).status_code == 200
-        updated = client.put(ratings_path, headers=headers, json={**rating, "overall": 5})
+        updated = client.put(ratings_path, headers=headers, json={**rating, "overall": 5, "nps": 8})
+        assert updated.status_code == 200, updated.text
         assert updated.json()["rating"]["overall"] == 5
+        assert "nps" not in updated.json()["rating"]
         with TestClient(app) as someone_else:
             other_headers = register(someone_else, "different")
             assert someone_else.get(path).status_code == 404
@@ -259,7 +261,9 @@ def test_conflict_and_rating_survive_restart():
         assert all(question["n"] == question["balanced"] == 1 for question in trends["questions"])
         assert trends["priorities"] == []
         assert "password_hash" not in overview["users"][0]
-        assert admin.get(API + "/admin/ratings.csv", params={"score": 5}).content.startswith(b"\xef\xbb\xbf")
+        rating_csv = admin.get(API + "/admin/ratings.csv", params={"score": 5}).content
+        assert rating_csv.startswith(b"\xef\xbb\xbf")
+        assert "Giới thiệu (0-10)" not in rating_csv.decode("utf-8-sig").splitlines()[0]
         assert b"conflict" not in admin.get(API + "/admin/ratings.csv", params={"score": 4}).content
         assert b"conflict" in admin.get(API + "/admin/ratings.csv",
                                        params=[("score", 4), ("score", 5), ("group", "other"),

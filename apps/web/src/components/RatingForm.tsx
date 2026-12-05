@@ -6,7 +6,7 @@ import { ErrorBox, type T } from './ui'
 type Scores = { satisfaction: number | null; importance: number }
 type Rating = {
   criteria: Record<string, Scores>; tradeoffs: Record<string, number>; overall: number; adoption: string
-  vs_manual: number | null; nps: number; conflict_clarity: number | null; problems: string[]
+  vs_manual: number | null; conflict_clarity: number | null; problems: string[]
   comment_good: string; comment_improve: string
 }
 type Schema = {
@@ -142,7 +142,7 @@ export function RatingForm({ client, ratingKey, t }: { client: Client; ratingKey
         }])),
         tradeoffs: Object.fromEntries(schema.tradeoffs.map(({ key }) => [key, Number(values.get(`trade:${key}`))])),
         overall: Number(values.get('overall')), adoption: values.get('adoption'), vs_manual: nullable('vs_manual'),
-        nps: Number(values.get('nps')), conflict_clarity: nullable('conflict_clarity'),
+        conflict_clarity: nullable('conflict_clarity'),
         problems: values.getAll('problem'), comment_good: values.get('comment_good'), comment_improve: values.get('comment_improve'),
       }, 'PUT')
       delete form.dataset.dirty
@@ -197,8 +197,6 @@ export function RatingForm({ client, ratingKey, t }: { client: Client; ratingKey
           t(schema.vs_manual[value], ['Much worse', 'Slightly worse', 'About the same', 'Slightly better', 'Much better'][index])]),
           ['na', t(schema.no_baseline, 'I have never planned my week manually')]]}
         initial={rating ? rating.vs_manual ?? 'na' : undefined} t={t} />
-      <Select label={t('Khả năng giới thiệu (0–10)', 'Likelihood to recommend (0–10)')} name="nps"
-        choices={Array.from({ length: 11 }, (_, value) => [value, String(value)])} initial={rating?.nps} t={t} />
       {metrics.options_applied > 0 && <Select label={t('Độ dễ hiểu của phương án', 'Clarity of conflict options')}
         name="conflict_clarity" choices={levels} initial={rating?.conflict_clarity ?? undefined} t={t} />}
     </div>

@@ -126,7 +126,7 @@ def answers(overall=4, sat=4, imp=5, trade=0):
     return {
         "criteria": {c["key"]: {"satisfaction": sat, "importance": imp} for c in CRITERIA},
         "tradeoffs": {t["key"]: trade for t in TRADEOFFS},
-        "overall": overall, "nps": 9, "adoption": "Dùng nguyên như vậy", "vs_manual": 4,
+        "overall": overall, "adoption": "Dùng nguyên như vậy", "vs_manual": 4,
         "conflict_clarity": 3, "problems": ["Quá nhiều phiên nhỏ lẻ"],
         "comment_good": "ổn", "comment_improve": "",
     }
@@ -156,15 +156,43 @@ def test_rating_upsert_and_overview(db):
     assert coverage["priority_gap"] == pytest.approx((5 * 1 + 5 * 3) / 2)
     assert data["tradeoffs"][0]["toward_a"] == 1 and data["tradeoffs"][0]["balanced"] == 1
     assert data["problems"]["Quá nhiều phiên nhỏ lẻ"] == 2
-    assert k["nps"] == 100  # cả hai chấm 9
+    assert "nps" not in k
 
 
 def test_overview_empty_db(db):
     data = repository.overview(db)
-    assert data["kpi"]["users_total"] == 0 and data["kpi"]["nps"] is None and data["kpi"]["overall_mean"] is None
+    assert data["kpi"]["users_total"] == 0 and data["kpi"]["overall_mean"] is None
     assert data["kpi"]["accepted_ratings"] == 0 and data["kpi"]["accept_rate"] is None
     assert all(question["n"] == 0 for question in data["user_trends"]["questions"])
     assert data["user_trends"]["priorities"] == []
+
+
+def test_legacy_rating_scores_are_cleared_without_changing_feedback(db):
+    user = make_user(db)
+    week = "2026-11-30"
+    repository.record_finalized(user.id, "saved", week, True, False, db)
+    metrics = compute_schedule_metrics(CONTEXT, RESULT, APPLIED)
+    repository.save_rating(user.id, "saved", week, answers(), metrics, db)
+    original = repository.get_rating(user.id, "saved", db)
+    with auth.connect(db) as conn:
+        conn.execute("ALTER TABLE ratings ADD COLUMN nps INTEGER")
+        conn.execute("UPDATE ratings SET nps=9")
+
+    for _ in range(2):
+        auth.init_portal(db)
+        assert repository.get_rating(user.id, "saved", db) == original
+        overview = repository.overview(db)
+        assert overview["kpi"]["finalized_total"] == 1
+        assert overview["kpi"]["ratings_total"] == 1
+        assert "nps" not in overview["ratings"][0]
+        with auth.connect(db) as conn:
+            assert conn.execute("SELECT nps FROM ratings WHERE id=?", (original["id"],)).fetchone()[0] is None
+
+    repository.save_rating(user.id, "saved", week, {**answers(overall=5), "nps": 10}, metrics, db)
+    updated = repository.get_rating(user.id, "saved", db)
+    assert (updated["id"], updated["created_at"], updated["overall"]) == (original["id"], original["created_at"], 5)
+    with auth.connect(db) as conn:
+        assert conn.execute("SELECT nps FROM ratings WHERE id=?", (original["id"],)).fetchone()[0] is None
 
 
 def test_user_trends_count_latest_answer_per_account_and_rank_clear_preferences(db, monkeypatch):
