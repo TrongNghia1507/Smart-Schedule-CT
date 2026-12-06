@@ -162,8 +162,8 @@ def save_week_settings(user_id: int, week_start: date, sleep_start: str | None =
         "max_later_min": current["max_later_min"] if max_later_min is None else int(max_later_min),
     }
     for key in ("max_earlier_min", "max_later_min"):
-        if not 0 <= merged[key] <= 60:
-            raise InputInvalidError([issue_dict("S02", "Error", key, "", "Mức nới tối đa từ 0 đến 60 phút.")])
+        if merged[key] < 0:
+            raise InputInvalidError([issue_dict("S02", "Error", key, "", "Mức nới phải từ 0 phút trở lên.")])
     # kiểm tra giờ ngủ bằng chính bộ parse của lõi
     build_schedule_input(week_start, {**merged, "week_start": week_start}, [], [], now_vn_naive())
     with db_transaction() as cur:

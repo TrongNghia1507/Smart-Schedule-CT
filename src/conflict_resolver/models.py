@@ -83,8 +83,8 @@ class FixedTask(Model):
 
 
 class Policy(Model):
-    max_earlier_minutes: int = Field(default=0, ge=0, le=60)
-    max_later_minutes: int = Field(default=0, ge=0, le=60)
+    max_earlier_minutes: int = Field(default=0, ge=0)
+    max_later_minutes: int = Field(default=0, ge=0)
 
     compression_step_minutes: int = Field(default=15, ge=1, le=60)
 

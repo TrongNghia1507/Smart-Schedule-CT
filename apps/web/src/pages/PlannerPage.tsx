@@ -341,9 +341,9 @@ export function PlannerPage({ client, draft, change, reload, toInput, toRating, 
             <h2>{t('Xếp lịch', 'Schedule tasks')}</h2></div>
           <form className="form-stack" onSubmit={event => { event.preventDefault(); runPlan() }}>
             <label>{t('Có thể dậy sớm hơn (phút)', 'Can wake earlier (minutes)')}
-              <input type="number" min="0" max="60" required value={earlier} onChange={event => setEarlier(+event.target.value)} /></label>
+              <input type="number" min="0" required value={earlier} onChange={event => setEarlier(+event.target.value)} /></label>
             <label>{t('Có thể ngủ muộn hơn (phút)', 'Can stay up later (minutes)')}
-              <input type="number" min="0" max="60" required value={later} onChange={event => setLater(+event.target.value)} /></label>
+              <input type="number" min="0" required value={later} onChange={event => setLater(+event.target.value)} /></label>
             <button className="primary" disabled={busy || errors || !draft.deadline_tasks.length}>
               {pending === 'schedule' ? <span role="status" className="loading-status">{t('Đang xếp lịch…', 'Scheduling…')}</span>
                 : t('Chạy xếp lịch', 'Run scheduler')}</button>

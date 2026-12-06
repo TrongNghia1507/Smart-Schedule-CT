@@ -33,8 +33,8 @@ Language = Literal["vi", "en"]
 class CreatePlan(BaseModel):
     expected_revision: int = Field(ge=0)
     operation_id: UUID
-    earlier: int = Field(default=0, ge=0, le=60)
-    later: int = Field(default=0, ge=0, le=60)
+    earlier: int = Field(default=0, ge=0)
+    later: int = Field(default=0, ge=0)
 
 
 class ConflictRequest(BaseModel):
