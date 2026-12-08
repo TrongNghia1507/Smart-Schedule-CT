@@ -2,6 +2,7 @@ services:
   web:
     build: .
     environment:
+      PORT: ${PORT:-8501}
       SCHEDULE_ADMIN_PASSWORD: ${SCHEDULE_ADMIN_PASSWORD:-}
       SCHEDULE_SECURE_COOKIE: ${SCHEDULE_SECURE_COOKIE:-false}
       AI_ENABLED: ${AI_ENABLED:-false}
@@ -9,7 +10,7 @@ services:
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
       OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-20}
     ports:
-      - "127.0.0.1:8501:8501"
+      - "8501:8501"
     volumes:
       - schedule_data:/data
     healthcheck:

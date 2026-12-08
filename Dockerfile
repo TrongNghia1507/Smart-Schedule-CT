@@ -14,8 +14,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TZ=Asia/Ho_Chi_Minh \
     CPSAT_WORKERS=2 \
     COMPRESSION_TIME_BUDGET=15 \
+    PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True \
     SCHEDULE_WEB_DATA_DIR=/data \
-    SCHEDULE_WEB_DIST=/app/web
+    SCHEDULE_WEB_DIST=/app/web \
+    PORT=8501
 
 WORKDIR /app
 RUN apt-get update \
@@ -30,5 +32,5 @@ RUN pip install --no-cache-dir ".[ocr]" \
     && mkdir -p /data && chmod 777 /data
 COPY --from=frontend /build/dist /app/web
 
-EXPOSE 7860
-CMD ["sh", "-c", "exec python -m uvicorn backend.web.app:app --host 0.0.0.0 --port ${PORT:-7860}"]
+EXPOSE 8501
+CMD ["sh", "-c", "exec python -m uvicorn backend.web.app:app --host 0.0.0.0 --port ${PORT:-8501}"]
