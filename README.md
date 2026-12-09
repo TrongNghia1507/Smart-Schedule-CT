@@ -10,6 +10,7 @@ app_port: 8501
 
 Ứng dụng lập lịch tuần. Người dùng nhập công việc và sự kiện cố định, xem lịch đề xuất và chọn cách xử lý khi một công việc chưa xếp được.
 
+Link render nhóm: https://smart-schedule-ct-1.onrender.com/
 ## Cấu trúc thư mục gốc
 
 ```text
