@@ -24,7 +24,7 @@ class Task(Model):
     id: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
 
-    kind: Literal["hard", "soft", "asap"]
+    mandatory: bool
     importance: int = Field(ge=1, le=3)
 
     remaining_min: int = Field(gt=0, le=WEEK)
@@ -39,8 +39,6 @@ class Task(Model):
     min_remaining_min: int = Field(default=1, gt=0, le=WEEK)
 
     allow_exclude: bool = False
-    max_postpone_minutes: int = Field(default=0, ge=0, le=WEEK)
-
     @model_validator(mode="after")
     def validate_task(self):
         if self.earliest_start >= self.deadline:
@@ -61,8 +59,18 @@ class FixedTask(Model):
     interval: Interval
 
     importance: int = Field(default=3, ge=1, le=3)
+    # Giữ lại để tương thích với dữ liệu cũ; option 3 KHÔNG còn rút ngắn fixed.
     can_shorten: bool = False
     min_duration: int = Field(default=1, ge=1, le=WEEK)
+
+    # Được phép xóa lần diễn ra này khi xử lý conflict (cột
+    # "Xóa được khi bận" ở khối Input).
+    can_remove: bool = False
+    # Các mảnh của cùng một lần diễn ra (sự kiện, chuẩn bị, đi về,
+    # đoạn qua nửa đêm) có chung group và bị xóa cùng nhau.
+    group: str | None = None
+    # True với mảnh phụ (chuẩn bị / đi về).
+    ancillary: bool = False
 
     @model_validator(mode="after")
     def validate_minimum(self):
@@ -75,10 +83,19 @@ class FixedTask(Model):
 
 
 class Policy(Model):
-    max_earlier_minutes: int = Field(default=0, ge=0, le=60)
-    max_later_minutes: int = Field(default=0, ge=0, le=60)
+    max_earlier_minutes: int = Field(default=0, ge=0)
+    max_later_minutes: int = Field(default=0, ge=0)
 
     compression_step_minutes: int = Field(default=15, ge=1, le=60)
+
+    # Giá của option "Nới ràng buộc" (chỉnh tại đây).
+    # Giờ thức/ngủ: giá mỗi phút = sleep_cost + step × (số ngày cách ngày deadline),
+    # nên solver ưu tiên nới sát deadline trước.
+    sleep_cost_per_minute: int = Field(default=3, ge=0, le=100)
+    sleep_tier_step_cost: int = Field(default=2, ge=0, le=100)
+    # Xóa một sự kiện cố định "xóa được khi bận": giá mỗi phút bị xóa.
+    remove_cost_per_minute: int = Field(default=1, ge=0, le=100)
+    event_touch_penalty: int = Field(default=30, ge=0, le=1000)
 
 
 class ConflictContext(Model):
@@ -122,10 +139,26 @@ class Chunk(Model):
 
 
 class PlanResult(Model):
-    status: Literal["FEASIBLE", "NOT_FOUND"]
+    status: Literal["FEASIBLE", "NOT_FOUND", "UNKNOWN"]
     chunks: list[Chunk]
     unscheduled: dict[str, int]
+    solver_status: str | None = None   # trạng thái gốc của CP-SAT, để hiển thị/debug
+    @property
+    def proven_optimal(self) -> bool:
+        return self.solver_status == "OPTIMAL"
+    
+class ScheduleEntry(Model):
+    """Một dòng trong bảng lịch hoàn chỉnh của một option."""
 
+    kind: Literal["TASK", "FIXED"]
+    ref_id: str
+    name: str
+    start: int
+    end: int
+    # Chỉ có ý nghĩa với kind == "TASK" (buffer nằm sau chunk).
+    buffer_end: int | None = None
+    # True với mảnh phụ của fixed (chuẩn bị / đi về).
+    ancillary: bool = False
 
 class Option(Model):
     option_id: int
@@ -140,6 +173,12 @@ class Option(Model):
 
     action_payload: dict = Field(default_factory=dict)
     preview: list[Chunk] = Field(default_factory=list)
+    #Bảng lịch hoàn chỉnh
+    full_schedule: list[ScheduleEntry] = Field(default_factory=list)
+    # Khung giờ thức sau khi áp dụng (option 3 có thể đã nới).
+    active_windows: list[Interval] = Field(default_factory=list)
+    # Task khác vẫn chưa xếp được. {task_id: số phút chưa xếp}
+    unplaced: dict[str, int] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
 
 

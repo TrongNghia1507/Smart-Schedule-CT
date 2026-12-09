@@ -7,7 +7,7 @@
     {
       "id": "lab",
       "name": "Hoàn thành LAB",
-      "kind": "hard",
+      "mandatory": true,
       "importance": 3,
       "remaining_min": 120,
       "earliest_start": 480,
@@ -17,8 +17,7 @@
       "buffer_min": 0,
       "allow_compress": true,
       "min_remaining_min": 45,
-      "allow_exclude": true,
-      "max_postpone_minutes": 0
+      "allow_exclude": true
     }
   ],
   "fixed_tasks": [
@@ -30,8 +29,10 @@
         "end": 600
       },
       "importance": 1,
-      "can_shorten": true,
-      "min_duration": 15
+      "can_shorten": false,
+      "min_duration": 15,
+      "can_remove": true,
+      "group": "run"
     }
   ],
   "active_windows": [

@@ -1,0 +1,328 @@
+{
+  "schema_version": 2,
+  "settings": {
+    "week_start": "2026-11-30",
+    "sleep": {
+      "start": "23:00",
+      "end": "05:00"
+    }
+  },
+  "fixed_tasks": [
+    {
+      "id": "ft_00000002",
+      "name": "Ăn tối",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ],
+      "one_off_date": null,
+      "start": "18:00",
+      "end": "19:00"
+    },
+    {
+      "id": "ft_00000003",
+      "name": "Ăn trưa",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ],
+      "one_off_date": null,
+      "start": "11:30",
+      "end": "13:00"
+    },
+    {
+      "id": "ft_00000004",
+      "name": "Thể dục 1",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "mon"
+      ],
+      "one_off_date": null,
+      "start": "07:30",
+      "end": "11:10"
+    },
+    {
+      "id": "ft_00000005",
+      "name": "TDTTC36",
+      "prep_min": 0,
+      "after_min": 20,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "mon"
+      ],
+      "one_off_date": null,
+      "start": "13:30",
+      "end": "17:10"
+    },
+    {
+      "id": "ft_00000006",
+      "name": "KTDCE402",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "tue"
+      ],
+      "one_off_date": null,
+      "start": "07:30",
+      "end": "11:10"
+    },
+    {
+      "id": "ft_00000007",
+      "name": "MMT",
+      "prep_min": 0,
+      "after_min": 20,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "tue"
+      ],
+      "one_off_date": null,
+      "start": "13:30",
+      "end": "17:10"
+    },
+    {
+      "id": "ft_00000008",
+      "name": "Khám gan",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "wed"
+      ],
+      "one_off_date": null,
+      "start": "07:30",
+      "end": "09:30"
+    },
+    {
+      "id": "ft_00000009",
+      "name": "IELTS LCT",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "wed"
+      ],
+      "one_off_date": null,
+      "start": "09:30",
+      "end": "11:30"
+    },
+    {
+      "id": "ft_0000000a",
+      "name": "VTP LT",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "thu"
+      ],
+      "one_off_date": null,
+      "start": "07:30",
+      "end": "11:10"
+    },
+    {
+      "id": "ft_0000000b",
+      "name": "VTP TH",
+      "prep_min": 0,
+      "after_min": 30,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "thu"
+      ],
+      "one_off_date": null,
+      "start": "13:30",
+      "end": "15:30"
+    },
+    {
+      "id": "ft_0000000c",
+      "name": "LAB CT",
+      "prep_min": 0,
+      "after_min": 30,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "fri"
+      ],
+      "one_off_date": null,
+      "start": "07:30",
+      "end": "09:30"
+    },
+    {
+      "id": "ft_0000000d",
+      "name": "IELTS LCT",
+      "prep_min": 20,
+      "after_min": 20,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "sat"
+      ],
+      "one_off_date": null,
+      "start": "13:30",
+      "end": "16:00"
+    },
+    {
+      "id": "ft_0000000e",
+      "name": "IELTS LCT ONLINE",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "sun"
+      ],
+      "one_off_date": null,
+      "start": "09:00",
+      "end": "10:30"
+    },
+    {
+      "id": "ft_0000000f",
+      "name": "IELTS LCT",
+      "prep_min": 20,
+      "after_min": 20,
+      "removable_when_busy": false,
+      "repeat_days": [
+        "sun"
+      ],
+      "one_off_date": null,
+      "start": "13:30",
+      "end": "16:00"
+    },
+    {
+      "id": "ft_00000010",
+      "name": "Chạy bộ",
+      "prep_min": 0,
+      "after_min": 0,
+      "removable_when_busy": true,
+      "repeat_days": [
+        "wed",
+        "thu",
+        "fri",
+        "sat"
+      ],
+      "one_off_date": null,
+      "start": "17:00",
+      "end": "18:00"
+    }
+  ],
+  "deadline_tasks": [
+    {
+      "id": "dt_00000011",
+      "name": "Làm slide MMT",
+      "mandatory": true,
+      "importance": 3,
+      "deadline": "2026-12-01T13:30",
+      "remaining_min": 90,
+      "focus": "low",
+      "buffer_min": 5,
+      "earliest_start": null,
+      "chunk_min": 30,
+      "chunk_max": 60
+    },
+    {
+      "id": "dt_00000012",
+      "name": "Làm BTLAB CT",
+      "mandatory": true,
+      "importance": 3,
+      "deadline": "2026-12-02T22:00",
+      "remaining_min": 120,
+      "focus": "high",
+      "buffer_min": 10,
+      "earliest_start": null,
+      "chunk_min": 45,
+      "chunk_max": 90
+    },
+    {
+      "id": "dt_00000013",
+      "name": "Tự học THI VTP2",
+      "mandatory": true,
+      "importance": 2,
+      "deadline": "2026-12-02T23:00",
+      "remaining_min": 420,
+      "focus": "high",
+      "buffer_min": 5,
+      "earliest_start": null,
+      "chunk_min": 30,
+      "chunk_max": 240
+    },
+    {
+      "id": "dt_00000014",
+      "name": "tự học THI MTT",
+      "mandatory": true,
+      "importance": 2,
+      "deadline": "2026-12-05T23:59",
+      "remaining_min": 500,
+      "focus": "high",
+      "buffer_min": 15,
+      "earliest_start": null,
+      "chunk_min": 45,
+      "chunk_max": 90
+    },
+    {
+      "id": "dt_00000015",
+      "name": "SP Hệ thống dd",
+      "mandatory": true,
+      "importance": 1,
+      "deadline": "2026-12-06T23:59",
+      "remaining_min": 240,
+      "focus": "high",
+      "buffer_min": 5,
+      "earliest_start": null,
+      "chunk_min": 45,
+      "chunk_max": 90
+    },
+    {
+      "id": "dt_00000016",
+      "name": "Làm đồ án CT",
+      "mandatory": true,
+      "importance": 2,
+      "deadline": "2026-12-05T22:00",
+      "remaining_min": 360,
+      "focus": "high",
+      "buffer_min": 10,
+      "earliest_start": null,
+      "chunk_min": 45,
+      "chunk_max": 90
+    },
+    {
+      "id": "dt_00000017",
+      "name": "Tự học IELTS",
+      "mandatory": true,
+      "importance": 1,
+      "deadline": "2026-12-06T23:59",
+      "remaining_min": 120,
+      "focus": "high",
+      "buffer_min": 10,
+      "earliest_start": null,
+      "chunk_min": 45,
+      "chunk_max": 90
+    },
+    {
+      "id": "dt_00000018",
+      "name": "Tự học ML",
+      "mandatory": false,
+      "importance": 1,
+      "deadline": "2026-12-06T23:59",
+      "remaining_min": 90,
+      "focus": "high",
+      "buffer_min": 10,
+      "earliest_start": null,
+      "chunk_min": 45,
+      "chunk_max": 90
+    }
+  ]
+}

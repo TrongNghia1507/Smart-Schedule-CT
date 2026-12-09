@@ -1,5 +1,9 @@
 .venv/
+.venv-*/
 .env
+/.data/
+/apps/web/node_modules/
+/apps/web/dist/
 
 __pycache__/
 *.py[cod]
@@ -7,3 +11,7 @@ __pycache__/
 
 .pytest_cache/
 .ruff_cache/
+
+# Runtime data from checkouts made before the Streamlit app moved.
+/src/input_module/data/
+/apps/streamlit/data/
